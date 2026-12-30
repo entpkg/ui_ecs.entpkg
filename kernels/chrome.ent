@@ -1,0 +1,301 @@
+// Theme-Agnostic GPU SDF Chrome Primitives for `ui_ecs@1`:
+//   - Sharp 90-degree chromatic edge-gradient boxes (`ui_draw_sharp_box`)
+//   - Soft feathered directional chevrons (`ui_draw_soft_chevron`)
+//   - Wide atmospheric feathered breathing sashes (`ui_draw_feathered_sash`)
+//   - Hover-only head/tail-tapered chromatic gradient scrollbars (`ui_draw_scrollbar_v/h_right`)
+use "ui.entpkg";
+use "workspace.ent";
+
+/// Sharp zero-radius minimalist container with directional 3-stop chromatic edge gradient
+/// and subtle internal edge-bleed sheen (pure architectural 90-degree edges).
+fn ui_draw_sharp_box(
+    r: Rect,
+    bw: Float,
+    vflow: Bool,
+    bg_top: Vec4,
+    bg_bot: Vec4,
+    c0: Vec4,
+    c1: Vec4,
+    c2: Vec4,
+    glow_str: Float,
+    q: Vec2
+) -> Vec4 {
+    if !contains(r, q) { return clear(); }
+    let sz = max(vec2(1.0, 1.0), rect_size(r));
+    let u = saturate((q.x - r.lo.x) / sz.x);
+    let v = saturate((q.y - r.lo.y) / sz.y);
+    let g = if vflow {
+        saturate((1.0 - v) * 0.68 + u * 0.32)
+    } else {
+        saturate(u * 0.68 + v * 0.32)
+    };
+    let grad_col = if g < 0.45 {
+        mix(c0, c1, g / 0.45)
+    } else {
+        mix(c1, c2, (g - 0.45) / 0.55)
+    };
+
+    let d_l = q.x - r.lo.x;
+    let d_r = r.hi.x - q.x;
+    let d_t = q.y - r.lo.y;
+    let d_b = r.hi.y - q.y;
+    let edge_d = min(min(d_l, d_r), min(d_t, d_b));
+
+    let fill_col = mix(bg_top, bg_bot, v);
+    let inner_glow = if edge_d <= 4.0 * bw && glow_str > 0.001 {
+        let falloff = 1.0 - edge_d / max(0.5, 4.0 * bw);
+        vec4(grad_col.rgb, grad_col.a * glow_str * falloff * falloff * (1.0 - g * 0.65))
+    } else {
+        clear()
+    };
+    let border_col = if edge_d <= bw { grad_col } else { clear() };
+    return over(over(fill_col, inner_glow), border_col);
+}
+
+/// Soft feathered directional chevron (`dir`: 0=LEFT, 1=RIGHT, 2=UP, 3=DOWN).
+fn ui_draw_soft_chevron(c: Vec2, rad: Float, thick: Float, dir: Int, col: Vec4, q: Vec2) -> Vec4 {
+    if abs(q.x - c.x) > rad * 2.4 || abs(q.y - c.y) > rad * 2.4 {
+        return clear();
+    }
+    let p_tip = match dir {
+        0 => c + vec2(-rad * 0.55, 0.0),
+        1 => c + vec2(rad * 0.55, 0.0),
+        2 => c + vec2(0.0, -rad * 0.55),
+        _ => c + vec2(0.0, rad * 0.55)
+    };
+    let p_a = match dir {
+        0 => c + vec2(rad * 0.45, -rad * 0.85),
+        1 => c + vec2(-rad * 0.45, -rad * 0.85),
+        2 => c + vec2(-rad * 0.85, rad * 0.45),
+        _ => c + vec2(-rad * 0.85, -rad * 0.45)
+    };
+    let p_b = match dir {
+        0 => c + vec2(rad * 0.45, rad * 0.85),
+        1 => c + vec2(-rad * 0.45, rad * 0.85),
+        2 => c + vec2(rad * 0.85, rad * 0.45),
+        _ => c + vec2(rad * 0.85, -rad * 0.45)
+    };
+    let s1 = segment(p_a, p_tip, thick, col, q);
+    let s2 = segment(p_b, p_tip, thick, col, q);
+    let d = length(q - c);
+    let glow = faded(vec4(col.rgb, col.a * 0.22), exp(-(d * d) / max(1.0, rad * rad * 2.6)));
+    return over(glow, over(s1, s2));
+}
+
+/// Wide atmospheric feathered resize sash with head/tail gradient dissolve and hover/drag bloom.
+fn ui_draw_feathered_sash(
+    span: Rect,
+    pos: Float,
+    is_vertical: Bool,
+    is_primary: Bool,
+    sash_base: Vec3,
+    sash_inner: Vec3,
+    accent_rgb: Vec3,
+    accent2_rgb: Vec3,
+    ink_rgb: Vec3,
+    breath: Float,
+    hovered: Bool,
+    dragging: Bool,
+    k: Float,
+    q: Vec2
+) -> Vec4 {
+    let active = hovered || dragging;
+    let dist_perp = if is_vertical { abs(q.x - pos) } else { abs(q.y - pos) };
+    let feather_r = (if is_primary {
+        if active { 42.0 } else { 26.0 }
+    } else {
+        if active { 19.0 } else { 12.0 }
+    }) * k;
+    if dist_perp > feather_r * 1.45 {
+        return clear();
+    }
+    let along = if is_vertical { q.y } else { q.x };
+    let lo_a = if is_vertical { span.lo.y } else { span.lo.x };
+    let hi_a = if is_vertical { span.hi.y } else { span.hi.x };
+    if along < lo_a || along > hi_a {
+        return clear();
+    }
+
+    let mid_a = (lo_a + hi_a) * 0.5;
+    let span_len = max(1.0, hi_a - lo_a);
+    let d_mid = abs(along - mid_a);
+    let along_f = saturate((along - lo_a) / span_len);
+    let frac_fade = smoothstep(0.0, 0.24, along_f) * smoothstep(0.0, 0.24, 1.0 - along_f);
+    let abs_fade = smoothstep(0.0, 44.0 * k, along - lo_a) * smoothstep(0.0, 44.0 * k, hi_a - along);
+    let end_fade = pow(min(frac_fade, abs_fade), 1.18);
+    let core_end_fade = pow(end_fade, 1.45);
+
+    let sigma_wide = (if is_primary {
+        if active { 17.5 } else { 11.5 }
+    } else {
+        if active { 7.8 } else { 4.8 }
+    }) * k;
+    let sigma_tight = (if is_primary {
+        if active { 5.2 } else { 3.6 }
+    } else {
+        if active { 2.4 } else { 1.6 }
+    }) * k;
+    let wash = exp(-(dist_perp * dist_perp) / max(0.5, 2.0 * sigma_wide * sigma_wide));
+    let halo = exp(-(dist_perp * dist_perp) / max(0.5, 2.0 * sigma_tight * sigma_tight));
+    let core_w = (if is_primary { 0.80 } else { 0.45 }) * k;
+    let core = smoothstep(core_w + 0.70 * k, 0.0, dist_perp);
+
+    let grip_half = (if is_primary { 24.0 } else { 15.0 }) * k;
+    let grip_t = smoothstep(grip_half + 16.0 * k, grip_half * 0.25, d_mid);
+
+    let grad_rgb = mix(
+        sash_base,
+        mix(accent_rgb, accent2_rgb, saturate(dist_perp / max(1.0, feather_r))),
+        if dragging { 1.0 } else if hovered { 0.90 } else if is_primary { mix(0.45, 0.80, breath) } else { 0.42 }
+    );
+    let base_rgb = if is_primary || active { grad_rgb } else { sash_inner };
+
+    let wash_a = if dragging {
+        if is_primary { 0.48 } else { 0.28 }
+    } else if hovered {
+        if is_primary { 0.36 } else { 0.20 }
+    } else if is_primary {
+        mix(0.11, 0.20, breath) * (0.72 + 0.28 * grip_t)
+    } else {
+        mix(0.055, 0.11, breath) * (0.68 + 0.32 * grip_t)
+    };
+    let halo_a = if dragging {
+        if is_primary { 0.42 } else { 0.24 }
+    } else if hovered {
+        if is_primary { 0.30 } else { 0.17 }
+    } else if is_primary {
+        mix(0.08, 0.16, breath) * (0.65 + 0.35 * grip_t)
+    } else {
+        mix(0.04, 0.08, breath) * (0.62 + 0.38 * grip_t)
+    };
+    let core_a = if dragging {
+        if is_primary { 0.96 } else { 0.76 }
+    } else if hovered {
+        if is_primary { 0.82 } else { 0.60 }
+    } else if is_primary {
+        mix(0.16, 0.30, breath) * (0.58 + 0.42 * grip_t)
+    } else {
+        mix(0.09, 0.17, breath) * (0.58 + 0.42 * grip_t)
+    };
+
+    let pill = if active {
+        let pw = (if is_primary { 1.4 } else { 0.95 }) * k;
+        let pill_r = if is_vertical {
+            Rect { lo: vec2(pos - pw, mid_a - grip_half), hi: vec2(pos + pw, mid_a + grip_half) }
+        } else {
+            Rect { lo: vec2(mid_a - grip_half, pos - pw), hi: vec2(mid_a + grip_half, pos + pw) }
+        };
+        let tip_m = smoothstep(0.0, 0.42, 1.0 - saturate(d_mid / max(1.0, grip_half)));
+        let pill_a = (if dragging { if is_primary { 0.94 } else { 0.78 } } else { if is_primary { 0.74 } else { 0.56 } }) * tip_m;
+        fill(pill_r, pw, vec4(mix(base_rgb, ink_rgb, 0.25), pill_a), q)
+    } else {
+        clear()
+    };
+
+    let line_col = vec4(base_rgb, saturate((wash * wash_a + halo * halo_a) * end_fade + core * core_a * core_end_fade));
+    return over(line_col, pill);
+}
+
+/// Hover-only feathered vertical chromatic gradient scrollbar with smooth head & tail fade.
+fn ui_draw_scrollbar_v(
+    track: Rect,
+    scroll: Float,
+    max_scroll: Float,
+    view_h: Float,
+    visible: Bool,
+    hovered: Bool,
+    dragging: Bool,
+    border_rgb: Vec3,
+    accent_rgb: Vec3,
+    accent2_rgb: Vec3,
+    ink_rgb: Vec3,
+    s: Float,
+    q: Vec2
+) -> Vec4 {
+    let k = ui_scale(s);
+    if !visible || max_scroll <= 1.0 || !near_rect(track, q, 6.0 * k) { return clear(); }
+    let cx = rect_middle(track).x;
+    let dx = abs(q.x - cx);
+    let in_y = q.y >= track.lo.y && q.y <= track.hi.y;
+    let rail = if in_y && dx <= 0.65 * k {
+        let vf = saturate((q.y - track.lo.y) / max(1.0, rect_size(track).y));
+        let end_m = smoothstep(0.0, 0.18, vf) * smoothstep(0.0, 0.18, 1.0 - vf);
+        vec4(border_rgb, (if hovered || dragging { 0.24 } else { 0.10 }) * end_m)
+    } else {
+        clear()
+    };
+
+    let thumb = ui_scrollbar_thumb_v(track, scroll, max_scroll, view_h, s);
+    let th_sz = max(1.0, rect_size(thumb).y);
+    let dy_out = max(max(thumb.lo.y - q.y, q.y - thumb.hi.y), 0.0);
+    if dy_out > 6.0 * k { return rail; }
+
+    let active = hovered || dragging;
+    let half_w = (if dragging { 2.2 } else if hovered { 1.85 } else { 1.25 }) * k;
+    let vf = saturate((q.y - thumb.lo.y) / th_sz);
+    let tip_fade = smoothstep(0.0, 0.26, vf) * smoothstep(0.0, 0.26, 1.0 - vf);
+    let g_rgb = if vf < 0.5 {
+        mix(accent_rgb, accent2_rgb, vf * 2.0)
+    } else {
+        mix(accent2_rgb, mix(accent_rgb, ink_rgb, 0.35), (vf - 0.5) * 2.0)
+    };
+
+    let d_bar = length(vec2(max(dx - half_w, 0.0), dy_out));
+    let core_cov = cover(d_bar - 0.5);
+    let core_a = (if dragging { 0.96 } else if hovered { 0.88 } else { 0.68 }) * tip_fade;
+    let sigma = (if active { 4.2 } else { 2.4 }) * k;
+    let glow_a = (if dragging { 0.38 } else if hovered { 0.26 } else { 0.12 }) * exp(-(d_bar * d_bar) / max(0.5, 2.0 * sigma * sigma)) * tip_fade;
+    return over(rail, vec4(g_rgb, saturate(core_cov * core_a + glow_a)));
+}
+
+/// Hover-only feathered horizontal chromatic gradient scrollbar (right-anchored strip) with head & tail fade.
+fn ui_draw_scrollbar_h_right(
+    track: Rect,
+    scroll: Float,
+    max_scroll: Float,
+    view_w: Float,
+    visible: Bool,
+    hovered: Bool,
+    dragging: Bool,
+    border_rgb: Vec3,
+    accent_rgb: Vec3,
+    accent2_rgb: Vec3,
+    ink_rgb: Vec3,
+    s: Float,
+    q: Vec2
+) -> Vec4 {
+    let k = ui_scale(s);
+    if !visible || max_scroll <= 1.0 || !near_rect(track, q, 6.0 * k) { return clear(); }
+    let cy = rect_middle(track).y;
+    let dy = abs(q.y - cy);
+    let in_x = q.x >= track.lo.x && q.x <= track.hi.x;
+    let rail = if in_x && dy <= 0.60 * k {
+        let hf = saturate((q.x - track.lo.x) / max(1.0, rect_size(track).x));
+        let end_m = smoothstep(0.0, 0.18, hf) * smoothstep(0.0, 0.18, 1.0 - hf);
+        vec4(border_rgb, (if hovered || dragging { 0.24 } else { 0.10 }) * end_m)
+    } else {
+        clear()
+    };
+
+    let thumb = ui_scrollbar_thumb_h_right(track, scroll, max_scroll, view_w, s);
+    let th_sz = max(1.0, rect_size(thumb).x);
+    let dx_out = max(max(thumb.lo.x - q.x, q.x - thumb.hi.x), 0.0);
+    if dx_out > 6.0 * k { return rail; }
+
+    let active = hovered || dragging;
+    let half_h = (if dragging { 2.0 } else if hovered { 1.65 } else { 1.1 }) * k;
+    let hf = saturate((q.x - thumb.lo.x) / th_sz);
+    let tip_fade = smoothstep(0.0, 0.26, hf) * smoothstep(0.0, 0.26, 1.0 - hf);
+    let g_rgb = if hf < 0.5 {
+        mix(accent_rgb, accent2_rgb, hf * 2.0)
+    } else {
+        mix(accent2_rgb, mix(accent_rgb, ink_rgb, 0.35), (hf - 0.5) * 2.0)
+    };
+
+    let d_bar = length(vec2(dx_out, max(dy - half_h, 0.0)));
+    let core_cov = cover(d_bar - 0.5);
+    let core_a = (if dragging { 0.96 } else if hovered { 0.88 } else { 0.68 }) * tip_fade;
+    let sigma = (if active { 3.8 } else { 2.2 }) * k;
+    let glow_a = (if dragging { 0.36 } else if hovered { 0.24 } else { 0.12 }) * exp(-(d_bar * d_bar) / max(0.5, 2.0 * sigma * sigma)) * tip_fade;
+    return over(rail, vec4(g_rgb, saturate(core_cov * core_a + glow_a)));
+}

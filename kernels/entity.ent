@@ -1,0 +1,160 @@
+// Data-Driven GPU/JIT UI-ECS Entity Schemas & Pure Pickers (`Rows<UiWidget>` & `Rows<UiCard>`):
+//   - `UiWidget`: single source of truth for chrome rect, scissor clip, Z-order, semantic action,
+//     cursor hint, contextual tooltip slot, icon glyph, and live scalar state.
+//   - `UiCard`: single source of truth for dynamic scrollable list/card/port/menu rows with
+//     optional secondary hitbox (`aux_rect`) and precomputed pane scroll height (`total_h`).
+use "ui.entpkg";
+
+/// Chrome UI entity component row (`Rows<UiWidget>`, recommended `domain <= 64` for 0.00 ms JIT residency).
+struct UiWidget {
+    valid: Bool;
+    visible: Bool;
+    enabled: Bool;
+    active: Bool;
+    rect: Vec4;       // (lo.x, lo.y, hi.x, hi.y)
+    clip: Vec4;       // scissor clip (lo.x, lo.y, hi.x, hi.y)
+    z: Int;           // layer priority (higher wins in picking)
+    region: Int;      // application-defined region tag
+    kind: Int;        // widget class (button / tab / scrubber / sash / collapse / hscroll / vscroll / panel)
+    glyph: Int;       // vector icon glyph ID
+    action: Int;      // semantic action ID
+    aux: Int;         // target index / dock edge / scrollbar slot / mode
+    cursor: Int;      // cursor hint (0=Default,1=Pointer,2=Grab,3=Grabbing,4=EW,5=NS,6=Text,7=Crosshair)
+    hint_slot: Int;   // contextual tooltip label slot (`-1` = none)
+    hint_len: Int;    // contextual tooltip char length
+    val0: Float;      // primary scalar value (scroll / opacity / ratio)
+    val1: Float;      // secondary scalar (max_scroll)
+    val2: Float;      // viewport span (view_w / view_h)
+}
+
+fn ui_r2v(r: Rect) -> Vec4 {
+    return vec4(r.lo.x, r.lo.y, r.hi.x, r.hi.y);
+}
+
+fn ui_v2r(v: Vec4) -> Rect {
+    return Rect { lo: v.xy, hi: v.zw };
+}
+
+fn ui_pt_in4(v: Vec4, q: Vec2) -> Bool {
+    return q.x >= v.x && q.x <= v.z && q.y >= v.y && q.y <= v.w;
+}
+
+fn ui_empty_widget() -> UiWidget {
+    return UiWidget {
+        valid: false,
+        visible: false,
+        enabled: false,
+        active: false,
+        rect: vec4(0.0, 0.0, 0.0, 0.0),
+        clip: vec4(0.0, 0.0, 0.0, 0.0),
+        z: 0,
+        region: 0,
+        kind: 0,
+        glyph: 0,
+        action: 0,
+        aux: -1,
+        cursor: 0,
+        hint_slot: -1,
+        hint_len: 0,
+        val0: 0.0,
+        val1: 0.0,
+        val2: 0.0
+    };
+}
+
+/// Pure Z-ordered ECS widget picker over `Rows<UiWidget>`.
+/// Returns the highest-Z visible entity index covering `q` inside its clip rect (`-1` if none).
+fn ui_pick_widget(widgets: Rows<UiWidget>, q: Vec2) -> Int {
+    let n = min(size(widgets), 64);
+    let best = loop n with acc = ivec2(-1, -1) {
+        let i = index();
+        let w = at(widgets, i);
+        if w.valid && w.visible && w.z > acc.y && ui_pt_in4(w.clip, q) && ui_pt_in4(w.rect, q) {
+            ivec2(i, w.z)
+        } else {
+            acc
+        }
+    };
+    return best.x;
+}
+
+/// Dynamic card/row/port/chip entity component row (`Rows<UiCard>`, pack active slices into `<= 64` for zero GPU sync!).
+struct UiCard {
+    valid: Bool;
+    visible: Bool;
+    rect: Vec4;         // primary hitbox & render rect (lo.x, lo.y, hi.x, hi.y)
+    aux_rect: Vec4;     // optional secondary interactive rect (unwire / quick-preview / badge)
+    clip: Vec4;         // parent viewport scissor rect
+    pane: Int;          // pane / slice role tag
+    action: Int;        // primary semantic action ID
+    aux_action: Int;    // secondary action ID when `aux_rect` is hit
+    target_idx: Int;    // backing domain row index
+    aux_idx: Int;       // extra cached index or slice match count
+    flags: Int;         // bitfield flags owned by the emitter
+    total_h: Float;     // pane total scrollable content height
+}
+
+fn uc_r2v(r: Rect) -> Vec4 { return vec4(r.lo.x, r.lo.y, r.hi.x, r.hi.y); }
+fn uc_v2r(v: Vec4) -> Rect { return Rect { lo: v.xy, hi: v.zw }; }
+fn uc_pt_in4(v: Vec4, q: Vec2) -> Bool { return q.x >= v.x && q.x <= v.z && q.y >= v.y && q.y <= v.w; }
+
+fn uc_empty_card() -> UiCard {
+    return UiCard {
+        valid: false,
+        visible: false,
+        rect: vec4(0.0, 0.0, 0.0, 0.0),
+        aux_rect: vec4(0.0, 0.0, 0.0, 0.0),
+        clip: vec4(0.0, 0.0, 0.0, 0.0),
+        pane: 0,
+        action: 0,
+        aux_action: 0,
+        target_idx: -1,
+        aux_idx: -1,
+        flags: 0,
+        total_h: 0.0
+    };
+}
+
+/// Finds the first visible card in slice `[start .. start + len)` containing `q` (`-1` if none).
+fn uc_pick_slice(cards: Rows<UiCard>, start: Int, len: Int, q: Vec2) -> Int {
+    let n = size(cards);
+    if start < 0 || start >= n || len <= 0 { return -1; }
+    let lim = min(len, n - start);
+    return loop lim with hit = -1 {
+        if hit >= 0 {
+            hit
+        } else {
+            let ci = start + index();
+            let c = at(cards, ci);
+            if c.valid && c.visible && uc_pt_in4(c.clip, q) && uc_pt_in4(c.rect, q) { ci } else { -1 }
+        }
+    };
+}
+
+/// Unified hit-test over a card slice returning `ivec2(action, target_idx)` (checking `aux_rect` first).
+fn uc_hit_slice(cards: Rows<UiCard>, start: Int, len: Int, q: Vec2) -> IVec2 {
+    let ci = uc_pick_slice(cards, start, len, q);
+    if ci < 0 { return ivec2(0, -1); }
+    let c = at(cards, ci);
+    if c.aux_action > 0 && uc_pt_in4(c.aux_rect, q) {
+        return ivec2(c.aux_action, c.target_idx);
+    }
+    return if c.action > 0 { ivec2(c.action, c.target_idx) } else { ivec2(0, -1) };
+}
+
+/// Looks up the precomputed screen `Rect` of entity `(slice, target_idx)` from `cards` (for smooth off-card drags).
+fn uc_find_rect(cards: Rows<UiCard>, start: Int, len: Int, target_idx: Int, fallback: Rect) -> Rect {
+    let n = size(cards);
+    if target_idx < 0 || start < 0 || start >= n || len <= 0 { return fallback; }
+    let lim = min(len, n - start);
+    let found = loop lim with hit = -1 {
+        if hit >= 0 {
+            hit
+        } else {
+            let ci = start + index();
+            let c = at(cards, ci);
+            if c.valid && c.target_idx == target_idx { ci } else { -1 }
+        }
+    };
+    return if found >= 0 { uc_v2r(at(cards, found).rect) } else { fallback };
+}

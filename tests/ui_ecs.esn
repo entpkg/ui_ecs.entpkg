@@ -1,0 +1,123 @@
+//! Self-contained verification scene for `ui_ecs.entpkg` (Z-order picking, UiCard aux hits,
+//! declarative `UiDockSpec` -> `UiWorkspace`, unified scrollbar drag solver, and SDF chrome).
+use "..";
+use "ui.entpkg";
+
+kernel test.emit_widgets@1 {
+    requires { field.write; input.read; }
+    output result: Rows<UiWidget>;
+    compute {
+        let id = element();
+        let win = max(window(), vec2(320.0, 180.0));
+        let win4 = vec4(0.0, 0.0, win.x, win.y);
+        if id == 0 {
+            return UiWidget {
+                ..ui_empty_widget(),
+                valid: true, visible: true, enabled: true,
+                rect: vec4(20.0, 20.0, 140.0, 80.0), clip: win4,
+                z: 10, action: 101, aux: 1, cursor: 1
+            };
+        }
+        if id == 1 {
+            return UiWidget {
+                ..ui_empty_widget(),
+                valid: true, visible: true, enabled: true,
+                rect: vec4(60.0, 30.0, 120.0, 70.0), clip: win4,
+                z: 25, action: 202, aux: 2, cursor: 4
+            };
+        }
+        return ui_empty_widget();
+    }
+}
+
+kernel test.emit_cards@1 {
+    requires { field.write; }
+    output result: Rows<UiCard>;
+    compute {
+        let id = element();
+        if id == 0 {
+            return UiCard {
+                ..uc_empty_card(),
+                valid: true, visible: true,
+                rect: vec4(160.0, 20.0, 300.0, 60.0),
+                aux_rect: vec4(272.0, 28.0, 294.0, 52.0),
+                clip: vec4(150.0, 10.0, 310.0, 170.0),
+                pane: 1, action: 50, aux_action: 59, target_idx: 7, total_h: 420.0
+            };
+        }
+        return uc_empty_card();
+    }
+}
+
+kernel test.probe@1 {
+    requires { field.read; field.write; input.read; }
+    input widgets: Rows<UiWidget>;
+    input cards: Rows<UiCard>;
+    output result: Rows<Int>;
+    compute {
+        let win = max(window(), vec2(320.0, 180.0));
+        let s = scale();
+        let q = pointer();
+        let spec = UiDockSpec {
+            dock_edge: 0, drawer_extent: 0.0, drawer_collapsed: false,
+            split_viewport: true, split_ratio: 0.5, split_collapsed: 0,
+            header_h: 30.0, tabbar_h: 28.0, pad_x: 10.0, pad_y: 6.0
+        };
+        let ws = ui_solve_workspace(win, s, spec);
+        let wid = ui_pick_widget(widgets, q);
+        let w_act = if wid >= 0 { at(widgets, wid).action } else { 0 };
+        let c_hit = uc_hit_slice(cards, 0, 8, q);
+        let track = Rect { lo: vec2(0.0, 0.0), hi: vec2(8.0, 100.0) };
+        let dragged = int(round(ui_scrollbar_drag_v(track, 0.0, 0.0, 0.0, 200.0, 100.0, s, true, vec2(4.0, 90.0))));
+        let i = element();
+        return match i {
+            0 => wid,
+            1 => w_act,
+            2 => c_hit.x,
+            3 => c_hit.y,
+            4 => int(round(rect_size(ws.drawer).x)),
+            5 => int(round(rect_size(ws.world_viewport).x)),
+            _ => dragged
+        };
+    }
+}
+
+kernel test.view@1 {
+    requires { field.read; field.write; input.read; }
+    input widgets: Rows<UiWidget>;
+    output result: Image;
+    compute {
+        let win = max(window(), vec2(320.0, 180.0));
+        let s = scale();
+        let k = ui_scale(s);
+        let q = coord() + 0.5;
+        let box_r = ui_v2r(at(widgets, 0).rect);
+        let box_px = ui_draw_sharp_box(
+            box_r, 1.5, false,
+            vec4(0.10, 0.09, 0.14, 1.0), vec4(0.06, 0.05, 0.09, 1.0),
+            vec4(0.75, 0.45, 1.0, 1.0), vec4(0.40, 0.90, 1.0, 1.0), vec4(0.25, 0.25, 0.35, 0.4),
+            0.16, q
+        );
+        let sash = ui_draw_feathered_sash(
+            Rect { lo: vec2(0.0, 0.0), hi: win }, 150.0, true, true,
+            vec3(0.45, 0.35, 0.65), vec3(0.30, 0.25, 0.45),
+            vec3(0.75, 0.45, 1.0), vec3(0.40, 0.90, 1.0), vec3(0.95, 0.95, 1.0),
+            0.5, true, false, k, q
+        );
+        let sb = ui_draw_scrollbar_v(
+            Rect { lo: vec2(308.0, 10.0), hi: vec2(316.0, 170.0) },
+            60.0, 200.0, 160.0, true, true, false,
+            vec3(0.4, 0.4, 0.5), vec3(0.75, 0.45, 1.0), vec3(0.40, 0.90, 1.0), vec3(1.0, 1.0, 1.0),
+            s, q
+        );
+        let chev = ui_draw_soft_chevron(vec2(90.0, 50.0), 5.0 * k, 1.4 * k, 1, vec4(0.95, 0.95, 1.0, 1.0), q);
+        let rgb = onto(vec3(0.03, 0.03, 0.05), over(over(over(box_px, sash), sb), chev));
+        return vec4(rgb, 1.0);
+    }
+}
+
+node widgets: test.emit_widgets@1 { domain = 8; }
+node cards: test.emit_cards@1 { domain = 8; }
+node probe: test.probe@1 { widgets <- widgets.result; cards <- cards.result; domain = 7; }
+node view: test.view@1 { widgets <- widgets.result; domain = window(); }
+output result <- view.result;

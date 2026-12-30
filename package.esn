@@ -1,0 +1,12 @@
+//! `ui_ecs@1` — Reusable Data-Driven GPU/JIT UI-ECS Foundation for Entelechy!
+//!
+//! Provides backend-agnostic, zero-Host-coupling UI-ECS primitives built purely on `ui.entpkg`:
+//!   - `entity.ent`: `UiWidget` (Z-ordered chrome entities) & `UiCard` (sliding-window list/card entities)
+//!   - `workspace.ent`: Declarative 4-edge dock + adaptive bidirectional split solver (`UiDockSpec` -> `UiWorkspace`)
+//!                      and unified vertical/horizontal scrollbar geometry + drag solvers
+//!   - `chrome.ent`: Sharp chromatic edge-gradient boxes, feathered breathing sashes, soft chevrons,
+//!                   and hover-only head/tail-tapered gradient scrollbars
+package ui_ecs@1 { language = 3; ir = 1; }
+
+use "ui.entpkg";
+use "kernels/";

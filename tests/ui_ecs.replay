@@ -1,0 +1,29 @@
+scene ui_ecs.esn
+window 320 180 1
+
+# Frame 0: pointer inside lower-Z widget only (x=35, y=45 -> wid=0, action=101)
+pointer 35 45
+frame 0.0
+expect probe.result[0] = 0
+expect probe.result[1] = 101
+expect probe.result[4] > 0
+expect probe.result[5] > 0
+expect probe.result[6] = 200
+
+# Frame 1: pointer inside overlapping region -> higher-Z widget wins (wid=1, action=202)
+pointer 90 50
+frame 0.016
+expect probe.result[0] = 1
+expect probe.result[1] = 202
+
+# Frame 2: pointer inside card primary body -> action=50, target_idx=7
+pointer 200 40
+frame 0.032
+expect probe.result[2] = 50
+expect probe.result[3] = 7
+
+# Frame 3: pointer inside card aux_rect -> aux_action=59 wins over primary action!
+pointer 282 40
+frame 0.048
+expect probe.result[2] = 59
+expect probe.result[3] = 7

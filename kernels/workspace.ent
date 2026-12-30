@@ -1,0 +1,321 @@
+// Declarative 4-Edge Docked + Adaptive Bidirectional Split Workspace Solver
+// and Unified Vertical / Horizontal Scrollbar Geometry & Drag Solvers.
+use "ui.entpkg";
+
+/// Declarative input specification for a 4-edge docked frosted workspace with internal bidirectional split.
+struct UiDockSpec {
+    dock_edge: Int;          // 0=RIGHT, 1=LEFT, 2=BOTTOM, 3=TOP
+    drawer_extent: Float;    // <= 1.0 selects responsive default extent
+    drawer_collapsed: Bool;
+    split_viewport: Bool;    // true=DOCK (carves stage viewport), false=OVER (floating overlay)
+    split_ratio: Float;      // internal split fraction [0.16..0.84]
+    split_collapsed: Int;    // 0=both open, 1=pane A collapsed, 2=pane B collapsed
+    header_h: Float;         // unscaled header height (px)
+    tabbar_h: Float;         // unscaled pane tab-bar height (px)
+    pad_x: Float;            // unscaled horizontal list padding (px)
+    pad_y: Float;            // unscaled top list padding (px)
+}
+
+/// Solved screen-space rectangles for every structural slot of a docked split workspace.
+struct UiWorkspace {
+    drawer: Rect;
+    header: Rect;
+    body: Rect;
+    pane_a: Rect;
+    pane_b: Rect;
+    pane_a_content: Rect;
+    pane_b_content: Rect;
+    pane_a_area: Rect;
+    pane_b_area: Rect;
+    world_viewport: Rect;
+    collapsed_tab: Rect;
+    outer_sash: Rect;
+    outer_collapse: Rect;
+    inner_sash: Rect;
+    inner_collapse_a: Rect;
+    inner_collapse_b: Rect;
+    split_horiz: Bool;
+    split_pos: Float;
+    open_extent: Float;
+}
+
+/// Compact HiDPI UI scale factor (crisp 0.84x baseline at 1x DPI).
+fn ui_scale(s: Float) -> Float {
+    return max(0.84, floor(max(s, 1.0) + 0.5) * 0.84);
+}
+
+fn ui_is_side_dock(edge: Int) -> Bool {
+    return edge == 0 || edge == 1;
+}
+
+fn ui_default_drawer_extent(win: Vec2, s: Float, edge: Int) -> Float {
+    let k = ui_scale(s);
+    let raw = if ui_is_side_dock(edge) {
+        clamp(win.x * 0.34, 340.0 * k, min(win.x, 510.0 * k))
+    } else {
+        clamp(win.y * 0.42, 248.0 * k, min(win.y, 380.0 * k))
+    };
+    return max(1.0, floor(raw));
+}
+
+fn ui_drawer_open_extent(win: Vec2, s: Float, edge: Int, extent: Float) -> Float {
+    let k = ui_scale(s);
+    let lim = floor(if ui_is_side_dock(edge) { win.x } else { win.y });
+    let min_ext = floor(if ui_is_side_dock(edge) { min(lim, 240.0 * k) } else { min(lim, 170.0 * k) });
+    let raw = if extent > 1.0 { floor(extent) } else { ui_default_drawer_extent(win, s, edge) };
+    return clamp(raw, max(1.0, min_ext), max(1.0, lim));
+}
+
+fn ui_collapsed_tab_rect(win: Vec2, s: Float, edge: Int) -> Rect {
+    let k = ui_scale(s);
+    let thick = 18.0 * k;
+    let span = if ui_is_side_dock(edge) { max(140.0 * k, win.y * 0.36) } else { max(180.0 * k, win.x * 0.32) };
+    return match edge {
+        0 => Rect { lo: vec2(win.x - thick, win.y * 0.5 - span * 0.5), hi: vec2(win.x, win.y * 0.5 + span * 0.5) },
+        1 => Rect { lo: vec2(0.0, win.y * 0.5 - span * 0.5), hi: vec2(thick, win.y * 0.5 + span * 0.5) },
+        2 => Rect { lo: vec2(win.x * 0.5 - span * 0.5, win.y - thick), hi: vec2(win.x * 0.5 + span * 0.5, win.y) },
+        _ => Rect { lo: vec2(win.x * 0.5 - span * 0.5, 0.0), hi: vec2(win.x * 0.5 + span * 0.5, thick) }
+    };
+}
+
+fn ui_dock_preview_rect(win: Vec2, s: Float, edge: Int) -> Rect {
+    let ext = ui_default_drawer_extent(win, s, edge);
+    return match edge {
+        0 => Rect { lo: vec2(win.x - ext, 0.0), hi: win },
+        1 => Rect { lo: vec2(0.0, 0.0), hi: vec2(ext, win.y) },
+        2 => Rect { lo: vec2(0.0, win.y - ext), hi: win },
+        _ => Rect { lo: vec2(0.0, 0.0), hi: vec2(win.x, ext) }
+    };
+}
+
+fn ui_nearest_dock_edge(q: Vec2, win: Vec2) -> Int {
+    let dl = q.x / max(1.0, win.x);
+    let dr = (win.x - q.x) / max(1.0, win.x);
+    let dt = q.y / max(1.0, win.y);
+    let db = (win.y - q.y) / max(1.0, win.y);
+    let m = min(min(dl, dr), min(dt, db));
+    return if dr <= m + 0.0001 { 0 } else if dl <= m + 0.0001 { 1 } else if db <= m + 0.0001 { 2 } else { 3 };
+}
+
+fn ui_split_is_horizontal(body: Rect) -> Bool {
+    let sz = rect_size(body);
+    return sz.x > sz.y * 1.15;
+}
+
+/// Pure declarative solver turning `(window, scale, UiDockSpec)` into a complete `UiWorkspace`.
+fn ui_solve_workspace(win: Vec2, s: Float, spec: UiDockSpec) -> UiWorkspace {
+    let k = ui_scale(s);
+    let w = max(1.0, floor(win.x));
+    let h = max(1.0, floor(win.y));
+    let ext = ui_drawer_open_extent(win, s, spec.dock_edge, spec.drawer_extent);
+    let tab = ui_collapsed_tab_rect(win, s, spec.dock_edge);
+
+    let dr = if spec.drawer_collapsed {
+        Rect { lo: vec2(0.0, 0.0), hi: vec2(0.0, 0.0) }
+    } else {
+        match spec.dock_edge {
+            0 => Rect { lo: vec2(max(0.0, win.x - ext), 0.0), hi: win },
+            1 => Rect { lo: vec2(0.0, 0.0), hi: vec2(min(win.x, ext), win.y) },
+            2 => Rect { lo: vec2(0.0, max(0.0, win.y - ext)), hi: win },
+            _ => Rect { lo: vec2(0.0, 0.0), hi: vec2(win.x, min(win.y, ext)) }
+        }
+    };
+
+    let hh = spec.header_h * k;
+    let hdr = Rect { lo: dr.lo, hi: vec2(dr.hi.x, min(dr.lo.y + hh, dr.hi.y)) };
+    let body = Rect { lo: vec2(dr.lo.x, hdr.hi.y), hi: vec2(dr.hi.x, max(hdr.hi.y + 1.0, dr.hi.y)) };
+
+    let horiz = ui_split_is_horizontal(body);
+    let edge_stub = 11.0 * k;
+    let ratio = clamp(spec.split_ratio, 0.16, 0.84);
+    let pos = if horiz {
+        if spec.split_collapsed == 1 { body.lo.x + edge_stub }
+        else if spec.split_collapsed == 2 { body.hi.x - edge_stub }
+        else { floor(mix(body.lo.x, body.hi.x, ratio)) }
+    } else {
+        if spec.split_collapsed == 1 { body.lo.y + edge_stub }
+        else if spec.split_collapsed == 2 { body.hi.y - edge_stub }
+        else { floor(mix(body.lo.y, body.hi.y, ratio)) }
+    };
+
+    let pad = 2.0 * k;
+    let pa = if spec.split_collapsed == 1 {
+        Rect { lo: body.lo, hi: body.lo }
+    } else if horiz {
+        Rect { lo: body.lo, hi: vec2(max(body.lo.x + 1.0, pos - pad), body.hi.y) }
+    } else {
+        Rect { lo: body.lo, hi: vec2(body.hi.x, max(body.lo.y + 1.0, pos - pad)) }
+    };
+    let pb = if spec.split_collapsed == 2 {
+        Rect { lo: body.hi, hi: body.hi }
+    } else if horiz {
+        Rect { lo: vec2(min(body.hi.x - 1.0, pos + pad), body.lo.y), hi: body.hi }
+    } else {
+        Rect { lo: vec2(body.lo.x, min(body.hi.y - 1.0, pos + pad)), hi: body.hi }
+    };
+
+    let th = spec.tabbar_h * k;
+    let pa_top = min(pa.lo.y + th, pa.hi.y);
+    let pb_top = min(pb.lo.y + th, pb.hi.y);
+    let pa_content = Rect { lo: vec2(pa.lo.x, pa_top), hi: vec2(pa.hi.x, max(pa_top + 1.0, pa.hi.y)) };
+    let pb_content = Rect { lo: vec2(pb.lo.x, pb_top), hi: vec2(pb.hi.x, max(pb_top + 1.0, pb.hi.y)) };
+    let px = spec.pad_x * k;
+    let py = spec.pad_y * k;
+    let pb_bot = 8.0 * k;
+    let pa_area = Rect {
+        lo: vec2(pa_content.lo.x + px, pa_content.lo.y + py),
+        hi: vec2(max(pa_content.lo.x + px + 2.0 * k, pa_content.hi.x - px), max(pa_content.lo.y + py + 2.0 * k, pa_content.hi.y - pb_bot))
+    };
+    let pb_area = Rect {
+        lo: vec2(pb_content.lo.x + px, pb_content.lo.y + py),
+        hi: vec2(max(pb_content.lo.x + px + 2.0 * k, pb_content.hi.x - px), max(pb_content.lo.y + py + 2.0 * k, pb_content.hi.y - pb_bot))
+    };
+
+    let half_o = 11.0 * k;
+    let o_sash = if spec.drawer_collapsed {
+        tab
+    } else {
+        match spec.dock_edge {
+            0 => Rect { lo: vec2(max(0.0, dr.lo.x - half_o), dr.lo.y), hi: vec2(min(win.x, dr.lo.x + half_o), dr.hi.y) },
+            1 => Rect { lo: vec2(max(0.0, dr.hi.x - half_o), dr.lo.y), hi: vec2(min(win.x, dr.hi.x + half_o), dr.hi.y) },
+            2 => Rect { lo: vec2(dr.lo.x, max(0.0, dr.lo.y - half_o)), hi: vec2(dr.hi.x, min(win.y, dr.lo.y + half_o)) },
+            _ => Rect { lo: vec2(dr.lo.x, max(0.0, dr.hi.y - half_o)), hi: vec2(dr.hi.x, min(win.y, dr.hi.y + half_o)) }
+        }
+    };
+    let rc = 11.0 * k;
+    let o_col = if spec.drawer_collapsed {
+        tab
+    } else {
+        let off = 28.0 * k;
+        let cc = match spec.dock_edge {
+            0 => vec2(max(rc, dr.lo.x), rect_middle(dr).y + off),
+            1 => vec2(min(win.x - rc, dr.hi.x), rect_middle(dr).y + off),
+            2 => vec2(rect_middle(dr).x + off, max(rc, dr.lo.y)),
+            _ => vec2(rect_middle(dr).x + off, min(win.y - rc, dr.hi.y))
+        };
+        Rect { lo: cc - vec2(rc, rc), hi: cc + vec2(rc, rc) }
+    };
+
+    let half_i = 8.0 * k;
+    let i_sash = if horiz {
+        Rect { lo: vec2(pos - half_i, body.lo.y), hi: vec2(pos + half_i, body.hi.y) }
+    } else {
+        Rect { lo: vec2(body.lo.x, pos - half_i), hi: vec2(body.hi.x, pos + half_i) }
+    };
+    let mid_b = rect_middle(body);
+    let ri = 9.0 * k;
+    let off_a = if spec.split_collapsed != 0 { 0.0 } else { -24.0 * k };
+    let off_b = if spec.split_collapsed != 0 { 0.0 } else { 24.0 * k };
+    let ca = if horiz { vec2(pos, mid_b.y + off_a) } else { vec2(mid_b.x + off_a, pos) };
+    let cb = if horiz { vec2(pos, mid_b.y + off_b) } else { vec2(mid_b.x + off_b, pos) };
+    let i_col_a = Rect { lo: ca - vec2(ri, ri), hi: ca + vec2(ri, ri) };
+    let i_col_b = Rect { lo: cb - vec2(ri, ri), hi: cb + vec2(ri, ri) };
+
+    let vp = if !spec.split_viewport || spec.drawer_collapsed {
+        Rect { lo: vec2(0.0, 0.0), hi: vec2(w, h) }
+    } else {
+        let ex_vp = ui_drawer_open_extent(vec2(w, h), s, spec.dock_edge, spec.drawer_extent);
+        match spec.dock_edge {
+            0 => Rect { lo: vec2(0.0, 0.0), hi: vec2(max(1.0, floor(w - ex_vp)), h) },
+            1 => Rect { lo: vec2(min(w - 1.0, floor(ex_vp)), 0.0), hi: vec2(w, h) },
+            2 => Rect { lo: vec2(0.0, 0.0), hi: vec2(w, max(1.0, floor(h - ex_vp))) },
+            _ => Rect { lo: vec2(0.0, min(h - 1.0, floor(ex_vp))), hi: vec2(w, h) }
+        }
+    };
+
+    return UiWorkspace {
+        drawer: dr,
+        header: hdr,
+        body: body,
+        pane_a: pa,
+        pane_b: pb,
+        pane_a_content: pa_content,
+        pane_b_content: pb_content,
+        pane_a_area: pa_area,
+        pane_b_area: pb_area,
+        world_viewport: vp,
+        collapsed_tab: tab,
+        outer_sash: o_sash,
+        outer_collapse: o_col,
+        inner_sash: i_sash,
+        inner_collapse_a: i_col_a,
+        inner_collapse_b: i_col_b,
+        split_horiz: horiz,
+        split_pos: pos,
+        open_extent: ext
+    };
+}
+
+// ---------------------------------------------------------------- unified scrollbar geometry & drag solvers
+
+/// Proportional vertical thumb rect along `track` for `(scroll, max_scroll, view_h)`.
+fn ui_scrollbar_thumb_v(track: Rect, scroll: Float, max_scroll: Float, view_h: Float, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let th = max(1.0, rect_size(track).y);
+    let total_h = max(view_h + max_scroll, view_h + 1.0);
+    let thumb_h = clamp(th * (view_h / total_h), 22.0 * k, th * 0.85);
+    let travel = max(1.0, th - thumb_h);
+    let frac = saturate(scroll / max(1.0, max_scroll));
+    let y0 = track.lo.y + frac * travel;
+    return Rect { lo: vec2(track.lo.x, y0), hi: vec2(track.hi.x, y0 + thumb_h) };
+}
+
+/// Proportional horizontal thumb rect along `track` for right-anchored icon strips
+/// (`scroll == 0` -> thumb sits at RIGHT; increasing `scroll` slides thumb LEFT).
+fn ui_scrollbar_thumb_h_right(track: Rect, scroll: Float, max_scroll: Float, view_w: Float, s: Float) -> Rect {
+    let k = ui_scale(s);
+    let tw = max(1.0, rect_size(track).x);
+    let total_w = max(view_w + max_scroll, view_w + 1.0);
+    let thumb_w = clamp(tw * (view_w / total_w), 24.0 * k, tw * 0.85);
+    let travel = max(1.0, tw - thumb_w);
+    let frac = 1.0 - saturate(scroll / max(1.0, max_scroll));
+    let x0 = track.lo.x + frac * travel;
+    return Rect { lo: vec2(x0, track.lo.y), hi: vec2(x0 + thumb_w, track.hi.y) };
+}
+
+/// Unified vertical scrollbar track-jump / thumb-drag solver (eliminates duplicated per-pane drag math!).
+fn ui_scrollbar_drag_v(
+    track: Rect,
+    cur_scroll: Float,
+    drag_base: Float,
+    anchor_y: Float,
+    max_scroll: Float,
+    view_h: Float,
+    s: Float,
+    is_start: Bool,
+    q: Vec2
+) -> Float {
+    if max_scroll <= 1.0 { return cur_scroll; }
+    let thumb = ui_scrollbar_thumb_v(track, cur_scroll, max_scroll, view_h, s);
+    let travel = max(1.0, rect_size(track).y - rect_size(thumb).y);
+    if is_start && !contains(thumb, q) {
+        return clamp(((q.y - track.lo.y - rect_size(thumb).y * 0.5) / travel) * max_scroll, 0.0, max_scroll);
+    }
+    let base_s = if is_start { cur_scroll } else { drag_base };
+    let dy = if is_start { 0.0 } else { q.y - anchor_y };
+    return clamp(base_s + (dy / travel) * max_scroll, 0.0, max_scroll);
+}
+
+/// Unified horizontal right-anchored scrollbar track-jump / thumb-drag solver.
+fn ui_scrollbar_drag_h_right(
+    track: Rect,
+    cur_scroll: Float,
+    drag_base: Float,
+    anchor_x: Float,
+    max_scroll: Float,
+    view_w: Float,
+    s: Float,
+    is_start: Bool,
+    q: Vec2
+) -> Float {
+    if max_scroll <= 1.0 { return cur_scroll; }
+    let thumb = ui_scrollbar_thumb_h_right(track, cur_scroll, max_scroll, view_w, s);
+    let travel = max(1.0, rect_size(track).x - rect_size(thumb).x);
+    if is_start && !contains(thumb, q) {
+        let frac = 1.0 - saturate((q.x - track.lo.x - rect_size(thumb).x * 0.5) / travel);
+        return clamp(frac * max_scroll, 0.0, max_scroll);
+    }
+    let base_s = if is_start { cur_scroll } else { drag_base };
+    let dx = if is_start { 0.0 } else { q.x - anchor_x };
+    return clamp(base_s - (dx / travel) * max_scroll, 0.0, max_scroll);
+}
