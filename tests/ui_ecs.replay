@@ -9,6 +9,10 @@ expect probe.result[1] = 101
 expect probe.result[4] > 0
 expect probe.result[5] > 0
 expect probe.result[6] = 200
+expect probe.result[7] = 4
+expect probe.result[8] = 0
+expect probe.result[9] = 0
+expect probe.result[10] = 48
 
 # Frame 1: pointer inside overlapping region -> higher-Z widget wins (wid=1, action=202)
 pointer 90 50

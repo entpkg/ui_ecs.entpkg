@@ -1,0 +1,452 @@
+// Reusable Data-Driven GPU Tile UI Primitive Pipeline (`ui_ecs@1`):
+//   - `UiPrim` + `UiPrimBody`: 20-variant payloaded enum ADT (19 universal UI primitives + 1 `Custom` extension slot)
+//   - `UiTileBin`: 32x32 pixel screen-space tile bin holding up to 24 overlapping primitive indices
+//   - `ui_ecs.prim_merge4@1` / `ui_ecs.prim_merge2@1`: lightweight GPU combiners merging `domain = 64` JIT emitters
+//   - `ui_ecs.tile_bin@1`: ~13 KiB WGSL GPU tile binner using `Op::Part` single-field AABB fast-skip
+//
+// Any Entelechy application or self-hosted shell can emit `Rows<UiPrim>` on JIT (`0 ms` GPU compile),
+// attach app-specific widgets through `UiPrimBody.Custom` with zero extra struct words, and composite
+// its entire UI in a single compact GPU tile pass.
+use "text.entpkg";
+use "ui.entpkg";
+use "workspace.ent";
+use "chrome.ent";
+use "pack.ent";
+
+/// Payloaded enum ADT for universal 2D GPU UI draw commands:
+/// Lowered by `.ent` to a flat tagged struct `{ $tag: Int, ... }` with exact-type slot reuse
+/// across all variants (`6 Vec4 + 2 IVec4 + 2 Int`), eliminating magic `kind`/`sub` integers
+/// while letting applications plug custom domain widgets through `Custom` at zero word cost.
+type UiPrimBody = enum {
+    Empty,
+    Rect { r: Vec4; fill: Vec4; sh_off: Vec4; bd: Vec4; p: Vec4; },
+    RectFeathered { dr: Vec4; fill: Vec4; p: Vec4; dock: Int; },
+    Slider { track: Vec4; track_col: Vec4; fill_col: Vec4; knob_col: Vec4; ring_col: Vec4; p: Vec4; },
+    Sharp { bg_top: Vec4; bg_bot: Vec4; gc0: Vec4; gc1: Vec4; gc2: Vec4; p: Vec4; rail_rgb: IVec4; h0: Int; h1: Int; },
+    Disc { col: Vec4; p: Vec4; },
+    RingDisc { ring_col: Vec4; disc_col: Vec4; p: Vec4; center: Vec4; },
+    Segment { col: Vec4; p: Vec4; ends: Vec4; },
+    Chevron { col: Vec4; p: Vec4; dir: Int; },
+    IconGlyph { col: Vec4; p: Vec4; slot: Int; },
+    IconBtn { r: Vec4; ink: Vec4; bg: Vec4; bd: Vec4; p: Vec4; strip: IVec4; slot: Int; badge: Int; },
+    TabItem { r: Vec4; ink: Vec4; bg: Vec4; accent: Vec4; p: Vec4; glyph: Int; active: Int; },
+    TextInline { col: Vec4; p: Vec4; t0: IVec4; t1: IVec4; slot: Int; len: Int; },
+    Preview { bd: Vec4; out_kind: Int; thumb_slot: Int; },
+    Sash { span: Vec4; p: Vec4; state: Int; flags: Int; },
+    Scrollbar { track: Vec4; p: Vec4; state: Int; horiz: Int; },
+    ColorSwatch { rgba: Vec4; bd: Vec4; p: Vec4; is_rgba: Int; },
+    ColorWheel { card: Vec4; rgba: Vec4; hsv_s: Vec4; p: Vec4; flags: Int; zone: Int; },
+    ColorSliders { card: Vec4; rgba: Vec4; hsv_s: Vec4; p: Vec4; flags: Int; zone: Int; },
+    Custom { v0: Vec4; v1: Vec4; v2: Vec4; v3: Vec4; v4: Vec4; p: Vec4; iv0: IVec4; iv1: IVec4; a0: Int; a1: Int; }
+};
+
+/// Universal 2D GPU UI draw primitive (`rect.z <= rect.x` = empty/skip via `Op::Part` in `tile_bin@1`).
+struct UiPrim {
+    rect: Vec4;     // tight screen AABB (lo.x, lo.y, hi.x, hi.y) for tile binning & drawing
+    clip: Vec4;     // scissor clip (lo.x, lo.y, hi.x, hi.y)
+    body: UiPrimBody;
+}
+
+/// 32x32 pixel screen tile holding up to 24 overlapping `UiPrim` indices in exact painter's order.
+struct UiTileBin {
+    n: Int;
+    b0: IVec4;
+    b1: IVec4;
+    b2: IVec4;
+    b3: IVec4;
+    b4: IVec4;
+    b5: IVec4;
+}
+
+fn ut_empty_bin() -> UiTileBin {
+    let z = ivec4(-1, -1, -1, -1);
+    return UiTileBin { n: 0, b0: z, b1: z, b2: z, b3: z, b4: z, b5: z };
+}
+
+fn ut_set_lane(v: IVec4, lane: Int, val: Int) -> IVec4 {
+    return ivec4(
+        if lane == 0 { val } else { v.x },
+        if lane == 1 { val } else { v.y },
+        if lane == 2 { val } else { v.z },
+        if lane == 3 { val } else { v.w }
+    );
+}
+
+fn ut_push(bin: UiTileBin, idx: Int) -> UiTileBin {
+    let k = bin.n;
+    if k >= 24 { return bin; }
+    let g = k / 4;
+    let lane = k % 4;
+    return UiTileBin {
+        n: k + 1,
+        b0: if g == 0 { ut_set_lane(bin.b0, lane, idx) } else { bin.b0 },
+        b1: if g == 1 { ut_set_lane(bin.b1, lane, idx) } else { bin.b1 },
+        b2: if g == 2 { ut_set_lane(bin.b2, lane, idx) } else { bin.b2 },
+        b3: if g == 3 { ut_set_lane(bin.b3, lane, idx) } else { bin.b3 },
+        b4: if g == 4 { ut_set_lane(bin.b4, lane, idx) } else { bin.b4 },
+        b5: if g == 5 { ut_set_lane(bin.b5, lane, idx) } else { bin.b5 }
+    };
+}
+
+/// Fetches the `k`-th primitive index (`0 <= k < bin.n`) from a `UiTileBin` with zero array indexing.
+fn ut_get(bin: UiTileBin, k: Int) -> Int {
+    let v = match k / 4 {
+        0 => bin.b0,
+        1 => bin.b1,
+        2 => bin.b2,
+        3 => bin.b3,
+        4 => bin.b4,
+        _ => bin.b5
+    };
+    return match k % 4 {
+        0 => v.x,
+        1 => v.y,
+        2 => v.z,
+        _ => v.w
+    };
+}
+
+// ---------------------------------------------------------------- declarative `UiPrim` constructors
+
+fn up_empty() -> UiPrim {
+    let z = vec4(0.0, 0.0, 0.0, 0.0);
+    return UiPrim { rect: z, clip: z, body: UiPrimBody.Empty };
+}
+
+fn up_custom(
+    aabb: Vec4,
+    clip: Vec4,
+    tag: Int,
+    v0: Vec4,
+    v1: Vec4,
+    v2: Vec4,
+    v3: Vec4,
+    v4: Vec4,
+    p: Vec4,
+    iv0: IVec4,
+    a0: Int,
+    a1: Int
+) -> UiPrim {
+    return UiPrim {
+        rect: aabb,
+        clip: clip,
+        body: UiPrimBody.Custom {
+            v0: v0, v1: v1, v2: v2, v3: v3, v4: v4, p: p,
+            iv0: iv0, iv1: ivec4(tag, 0, 0, 0),
+            a0: a0, a1: a1
+        }
+    };
+}
+
+fn up_icon_glyph(center: Vec2, k: Float, slot: Int, clip: Vec4, ink: Vec4) -> UiPrim {
+    let rad = 9.0 * k;
+    return UiPrim {
+        rect: vec4(center.x - rad, center.y - rad, center.x + rad, center.y + rad),
+        clip: clip,
+        body: UiPrimBody.IconGlyph { col: ink, p: vec4(center.x, center.y, k, 0.0), slot: slot }
+    };
+}
+
+fn up_icon_btn(r: Rect, clip: Vec4, k: Float, slot: Int, dirty_badge: Int, ink: Vec4, bg: Vec4, bd: Vec4, fade_l: Bool, fade_r: Bool, strip_lo_x: Float, strip_hi_x: Float) -> UiPrim {
+    return UiPrim {
+        rect: vec4(r.lo.x - 1.5, r.lo.y - 1.5, r.hi.x + 1.5, r.hi.y + 1.5),
+        clip: clip,
+        body: UiPrimBody.IconBtn {
+            r: vec4(r.lo.x, r.lo.y, r.hi.x, r.hi.y),
+            ink: ink, bg: bg, bd: bd,
+            p: vec4(k, if fade_l { 1.0 } else { 0.0 }, if fade_r { 1.0 } else { 0.0 }, 0.0),
+            strip: ivec4(int(round(strip_lo_x)), int(round(strip_hi_x)), 0, 0),
+            slot: slot, badge: dirty_badge
+        }
+    };
+}
+
+fn up_tab(r: Rect, clip: Vec4, k: Float, glyph_kind: Int, active: Bool, ink: Vec4, bg: Vec4, accent: Vec4) -> UiPrim {
+    return UiPrim {
+        rect: vec4(r.lo.x - 1.0, r.lo.y - 1.0, r.hi.x + 1.0, r.hi.y + 1.0),
+        clip: clip,
+        body: UiPrimBody.TabItem {
+            r: vec4(r.lo.x, r.lo.y, r.hi.x, r.hi.y),
+            ink: ink, bg: bg, accent: accent,
+            p: vec4(k, 0.0, 0.0, 0.0),
+            glyph: glyph_kind, active: if active { 1 } else { 0 }
+        }
+    };
+}
+
+fn up_preview(r: Rect, clip: Vec4, out_kind: Int, thumb_slot: Int, bd_col: Vec4) -> UiPrim {
+    return UiPrim {
+        rect: vec4(r.lo.x, r.lo.y, r.hi.x, r.hi.y),
+        clip: clip,
+        body: UiPrimBody.Preview { bd: bd_col, out_kind: out_kind, thumb_slot: thumb_slot }
+    };
+}
+
+fn up_sash(span: Rect, pos: Float, is_vertical: Bool, is_primary: Bool, breath: Float, hovered: Bool, dragging: Bool, k: Float, clip: Vec4) -> UiPrim {
+    let active = hovered || dragging;
+    let fr = (if is_primary { if active { 42.0 } else { 26.0 } } else { if active { 19.0 } else { 12.0 } }) * k * 1.48;
+    let aabb = if is_vertical {
+        vec4(pos - fr, span.lo.y, pos + fr, span.hi.y)
+    } else {
+        vec4(span.lo.x, pos - fr, span.hi.x, pos + fr)
+    };
+    return UiPrim {
+        rect: aabb,
+        clip: clip,
+        body: UiPrimBody.Sash {
+            span: vec4(span.lo.x, span.lo.y, span.hi.x, span.hi.y),
+            p: vec4(pos, breath, k, 0.0),
+            state: (if hovered { 1 } else { 0 }) + (if dragging { 2 } else { 0 }),
+            flags: (if is_vertical { 1 } else { 0 }) + (if is_primary { 2 } else { 0 })
+        }
+    };
+}
+
+fn up_scrollbar(track: Rect, scroll: Float, max_s: Float, view_span: Float, horizontal: Bool, hovered: Bool, dragging: Bool, s: Float, clip: Vec4) -> UiPrim {
+    let pad = 6.5 * ui_scale(s);
+    return UiPrim {
+        rect: vec4(track.lo.x - pad, track.lo.y - pad, track.hi.x + pad, track.hi.y + pad),
+        clip: clip,
+        body: UiPrimBody.Scrollbar {
+            track: vec4(track.lo.x, track.lo.y, track.hi.x, track.hi.y),
+            p: vec4(scroll, max_s, view_span, s),
+            state: (if hovered { 1 } else { 0 }) + (if dragging { 2 } else { 0 }),
+            horiz: if horizontal { 1 } else { 0 }
+        }
+    };
+}
+
+fn up_rect(r: Rect, clip: Vec4, radius: Float, fill_col: Vec4, bd_w: Float, bd_col: Vec4) -> UiPrim {
+    return UiPrim {
+        rect: vec4(r.lo.x - 1.5, r.lo.y - 1.5, r.hi.x + 1.5, r.hi.y + 1.5),
+        clip: clip,
+        body: UiPrimBody.Rect {
+            r: vec4(r.lo.x, r.lo.y, r.hi.x, r.hi.y),
+            fill: fill_col,
+            sh_off: vec4(0.0, 0.0, 0.0, 0.0),
+            bd: bd_col,
+            p: vec4(radius, bd_w, 0.0, 0.0)
+        }
+    };
+}
+
+fn up_rect_feathered(r: Rect, clip: Vec4, fill_col: Vec4, dr: Rect, dock_edge: Int, k: Float) -> UiPrim {
+    return UiPrim {
+        rect: vec4(r.lo.x, r.lo.y, r.hi.x, r.hi.y),
+        clip: clip,
+        body: UiPrimBody.RectFeathered {
+            dr: vec4(dr.lo.x, dr.lo.y, dr.hi.x, dr.hi.y),
+            fill: fill_col,
+            p: vec4(k, 0.0, 0.0, 0.0),
+            dock: dock_edge
+        }
+    };
+}
+
+fn up_rect_shadow(r: Rect, clip: Vec4, radius: Float, fill_col: Vec4, bd_w: Float, bd_col: Vec4, sh_off: Vec2, sh_blur: Float, sh_alpha: Float) -> UiPrim {
+    let pad = sh_blur + max(abs(sh_off.x), abs(sh_off.y)) + 2.0;
+    return UiPrim {
+        rect: vec4(r.lo.x - pad, r.lo.y - pad, r.hi.x + pad, r.hi.y + pad),
+        clip: clip,
+        body: UiPrimBody.Rect {
+            r: vec4(r.lo.x, r.lo.y, r.hi.x, r.hi.y),
+            fill: fill_col,
+            sh_off: vec4(sh_off.x, sh_off.y, 0.0, 0.0),
+            bd: bd_col,
+            p: vec4(radius, bd_w, sh_blur, sh_alpha)
+        }
+    };
+}
+
+fn up_slider(track: Rect, clip: Vec4, radius: Float, frac: Float, track_col: Vec4, fill_col: Vec4, knob_r: Float, knob_col: Vec4, ring_w: Float, ring_col: Vec4) -> UiPrim {
+    let pad = max(2.0, knob_r + ring_w + 2.0);
+    return UiPrim {
+        rect: vec4(track.lo.x - pad, track.lo.y - pad, track.hi.x + pad, track.hi.y + pad),
+        clip: clip,
+        body: UiPrimBody.Slider {
+            track: vec4(track.lo.x, track.lo.y, track.hi.x, track.hi.y),
+            track_col: track_col, fill_col: fill_col, knob_col: knob_col, ring_col: ring_col,
+            p: vec4(radius, saturate(frac), knob_r, ring_w)
+        }
+    };
+}
+
+fn up_sharp_box(r: Rect, clip: Vec4, bw: Float, bg_top: Vec4, bg_bot: Vec4, gc0: Vec4, gc1: Vec4, gc2: Vec4, glow_str: Float, rail_col: Vec4, rail_w: Float, heat_frac: Float, heat_c0: Vec3, heat_c1: Vec3) -> UiPrim {
+    return UiPrim {
+        rect: vec4(r.lo.x, r.lo.y, r.hi.x, r.hi.y),
+        clip: clip,
+        body: UiPrimBody.Sharp {
+            bg_top: bg_top, bg_bot: bg_bot, gc0: gc0, gc1: gc1, gc2: gc2,
+            p: vec4(bw, glow_str, rail_w, heat_frac),
+            rail_rgb: ivec4(
+                clamp(int(round(rail_col.r * 255.0)), 0, 255),
+                clamp(int(round(rail_col.g * 255.0)), 0, 255),
+                clamp(int(round(rail_col.b * 255.0)), 0, 255),
+                if rail_w > 0.0 || heat_frac > 0.01 { 1 } else { 0 }
+            ),
+            h0: clamp(int(round(heat_c0.r * 255.0)), 0, 255) + clamp(int(round(heat_c0.g * 255.0)), 0, 255) * 256 + clamp(int(round(heat_c0.b * 255.0)), 0, 255) * 65536,
+            h1: clamp(int(round(heat_c1.r * 255.0)), 0, 255) + clamp(int(round(heat_c1.g * 255.0)), 0, 255) * 256 + clamp(int(round(heat_c1.b * 255.0)), 0, 255) * 65536
+        }
+    };
+}
+
+fn up_disc(c: Vec2, r: Float, clip: Vec4, col: Vec4) -> UiPrim {
+    let pad = r + 2.0;
+    return UiPrim {
+        rect: vec4(c.x - pad, c.y - pad, c.x + pad, c.y + pad),
+        clip: clip,
+        body: UiPrimBody.Disc { col: col, p: vec4(c.x, c.y, r, 0.0) }
+    };
+}
+
+fn up_ring_disc(c: Vec2, ring_r: Float, ring_t: Float, disc_r: Float, clip: Vec4, ring_col: Vec4, disc_col: Vec4) -> UiPrim {
+    let pad = max(ring_r + ring_t, disc_r) + 2.5;
+    return UiPrim {
+        rect: vec4(c.x - pad, c.y - pad, c.x + pad, c.y + pad),
+        clip: clip,
+        body: UiPrimBody.RingDisc {
+            ring_col: ring_col, disc_col: disc_col,
+            p: vec4(ring_r, ring_t, disc_r, 0.0),
+            center: vec4(c.x, c.y, 0.0, 0.0)
+        }
+    };
+}
+
+fn up_seg(a: Vec2, b: Vec2, thick: Float, clip: Vec4, col: Vec4, glow_k: Float) -> UiPrim {
+    let pad = thick + (if glow_k > 0.0 { 16.0 * glow_k } else { 2.5 });
+    return UiPrim {
+        rect: vec4(min(a.x, b.x) - pad, min(a.y, b.y) - pad, max(a.x, b.x) + pad, max(a.y, b.y) + pad),
+        clip: clip,
+        body: UiPrimBody.Segment { col: col, p: vec4(thick, glow_k, 0.0, 0.0), ends: vec4(a.x, a.y, b.x, b.y) }
+    };
+}
+
+fn up_chevron(c: Vec2, rad: Float, thick: Float, dir: Int, clip: Vec4, col: Vec4) -> UiPrim {
+    let pad = rad * 2.5 + 2.0;
+    return UiPrim {
+        rect: vec4(c.x - pad, c.y - pad, c.x + pad, c.y + pad),
+        clip: clip,
+        body: UiPrimBody.Chevron { col: col, p: vec4(c.x, c.y, rad, thick), dir: dir }
+    };
+}
+
+fn up_text_packed(org: Vec2, char_h: Float, len: Int, t0: IVec4, t1: IVec4, clip: Vec4, col: Vec4) -> UiPrim {
+    if len <= 0 { return up_empty(); }
+    let adv = char_h * 0.54;
+    let w = float(len) * adv;
+    return UiPrim {
+        rect: vec4(org.x - 1.0, org.y - 1.0, org.x + w + 1.0, org.y + char_h + 1.0),
+        clip: clip,
+        body: UiPrimBody.TextInline { col: col, p: vec4(org.x, org.y, char_h, 0.0), t0: t0, t1: t1, slot: -1, len: len }
+    };
+}
+
+fn up_text_slot(org: Vec2, char_h: Float, slot: Int, len: Int, clip: Vec4, col: Vec4) -> UiPrim {
+    if len <= 0 { return up_empty(); }
+    let adv = char_h * 0.54;
+    let w = float(len) * adv;
+    return UiPrim {
+        rect: vec4(org.x - 1.0, org.y - 1.0, org.x + w + 1.0, org.y + char_h + 1.0),
+        clip: clip,
+        body: UiPrimBody.TextInline { col: col, p: vec4(org.x, org.y, char_h, 0.0), t0: ivec4(0, 0, 0, 0), t1: ivec4(0, 0, 0, 0), slot: slot, len: len }
+    };
+}
+
+fn up_color_swatch(sw: Rect, clip: Vec4, rgba: Vec4, bd: Vec4, k: Float, is_rgba: Bool) -> UiPrim {
+    return UiPrim {
+        rect: vec4(sw.lo.x, sw.lo.y, sw.hi.x, sw.hi.y),
+        clip: clip,
+        body: UiPrimBody.ColorSwatch { rgba: rgba, bd: bd, p: vec4(k, 0.0, 0.0, 0.0), is_rgba: if is_rgba { 1 } else { 0 } }
+    };
+}
+
+fn up_color_body(body_r: Rect, card: Rect, clip: Vec4, sliders_mode: Bool, rgba: Vec4, hsv: Vec3, s: Float, k: Float, hh: Float, is_rgba: Bool, active: Bool, zone: Int) -> UiPrim {
+    let flags = (if is_rgba { 1 } else { 0 }) + (if active { 2 } else { 0 });
+    let card_v = vec4(card.lo.x, card.lo.y, card.hi.x, card.hi.y);
+    let hsv_s = vec4(hsv.x, hsv.y, hsv.z, s);
+    let pp = vec4(k, hh, 0.0, 0.0);
+    return UiPrim {
+        rect: vec4(body_r.lo.x, body_r.lo.y, body_r.hi.x, body_r.hi.y),
+        clip: clip,
+        body: if sliders_mode {
+            UiPrimBody.ColorSliders { card: card_v, rgba: rgba, hsv_s: hsv_s, p: pp, flags: flags, zone: zone }
+        } else {
+            UiPrimBody.ColorWheel { card: card_v, rgba: rgba, hsv_s: hsv_s, p: pp, flags: flags, zone: zone }
+        }
+    };
+}
+
+// ---------------------------------------------------------------- lightweight GPU combiners & 32x32 Tile Binner
+
+/// Concatenates four equal-length JIT `Rows<UiPrim>` streams into one combined stream (~2 KiB WGSL).
+kernel ui_ecs.prim_merge4@1 {
+    requires { field.read; field.write; }
+    input a: Rows<UiPrim>;
+    input b: Rows<UiPrim>;
+    input c: Rows<UiPrim>;
+    input d: Rows<UiPrim>;
+    output result: Rows<UiPrim>;
+    compute {
+        let idx = element();
+        let n = max(1, size(a));
+        let blk = idx / n;
+        let loc = idx % n;
+        return match blk {
+            0 => at(a, loc),
+            1 => at(b, loc),
+            2 => at(c, loc),
+            _ => at(d, loc)
+        };
+    }
+}
+
+/// Concatenates two `Rows<UiPrim>` streams into one combined stream (~2 KiB WGSL).
+kernel ui_ecs.prim_merge2@1 {
+    requires { field.read; field.write; }
+    input a: Rows<UiPrim>;
+    input b: Rows<UiPrim>;
+    output result: Rows<UiPrim>;
+    compute {
+        let idx = element();
+        let na = size(a);
+        return if idx < na { at(a, idx) } else { at(b, idx - na) };
+    }
+}
+
+/// Bins up to 512 `UiPrim`s into screen-space 32x32 pixel tiles (`domain = ceil(window() / 32)`).
+/// Uses `Op::Part` (`at(prims, i).rect`) so empty slots read only the AABB and tiles outside UI exit with `n = 0`.
+kernel ui_ecs.tile_bin@1 {
+    requires { field.read; field.write; }
+    input prims: Rows<UiPrim>;
+    output result: Grid<UiTileBin>;
+    compute {
+        let tc = coord();
+        let tx0 = tc.x * 32.0;
+        let ty0 = tc.y * 32.0;
+        let tx1 = tx0 + 32.0;
+        let ty1 = ty0 + 32.0;
+        let total = min(size(prims), 512);
+        return loop total with bin = ut_empty_bin() {
+            if bin.n >= 24 {
+                bin
+            } else {
+                let i = index();
+                let r = at(prims, i).rect;
+                if r.z <= r.x {
+                    bin
+                } else {
+                    let cl = at(prims, i).clip;
+                    let x0 = max(r.x, cl.x);
+                    let y0 = max(r.y, cl.y);
+                    let x1 = min(r.z, cl.z);
+                    let y1 = min(r.w, cl.w);
+                    if x1 >= tx0 && x0 <= tx1 && y1 >= ty0 && y0 <= ty1 && x1 > x0 && y1 > y0 {
+                        ut_push(bin, i)
+                    } else {
+                        bin
+                    }
+                }
+            }
+        };
+    }
+}

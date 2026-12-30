@@ -6,7 +6,10 @@
 //!                      and unified vertical/horizontal scrollbar geometry + drag solvers
 //!   - `chrome.ent`: Sharp chromatic edge-gradient boxes, feathered breathing sashes, soft chevrons,
 //!                   and hover-only head/tail-tapered gradient scrollbars
+//!   - `pack.ent`: Pure-JIT 32-char ASCII & numeric packers (`IVec4` bit-packed, zero WGSL arrays)
+//!   - `draw.ent`: Universal 2D GPU `UiPrim` ADT (`UiPrimBody` + `Custom` extension slot) & `UiTileBin` 32x32 binner
 package ui_ecs@1 { language = 3; ir = 1; }
 
+use "text.entpkg";
 use "ui.entpkg";
 use "kernels/";

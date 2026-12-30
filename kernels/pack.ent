@@ -1,0 +1,139 @@
+// Pure-JIT 32-Char ASCII & Numeric Packers (`ui_ecs@1`):
+// Packs up to 32 ASCII bytes into two `IVec4` words (`t0`, `t1`) so GPU UI shaders
+// unpack text with zero dynamic array indexing and zero WGSL/DXC register spills.
+use "text.entpkg";
+
+fn up_pack4(a: Int, b: Int, c: Int, d: Int) -> Int {
+    return clamp(a, 0, 127) + clamp(b, 0, 127) * 256 + clamp(c, 0, 127) * 65536 + clamp(d, 0, 127) * 16777216;
+}
+
+/// Unpacks ASCII character `idx` (`0..31`) from `(t0, t1)` with zero dynamic array indexing.
+fn up_unpack_char(t0: IVec4, t1: IVec4, idx: Int) -> Int {
+    if idx < 0 || idx >= 32 { return 0; }
+    let word = match idx / 4 {
+        0 => t0.x,
+        1 => t0.y,
+        2 => t0.z,
+        3 => t0.w,
+        4 => t1.x,
+        5 => t1.y,
+        6 => t1.z,
+        _ => t1.w
+    };
+    let div = match idx % 4 {
+        0 => 1,
+        1 => 256,
+        2 => 65536,
+        _ => 16777216
+    };
+    return (word / div) % 256;
+}
+
+fn up_pack_arr8(a: [Int; 8]) -> IVec4 {
+    return ivec4(
+        up_pack4(a[0], a[1], a[2], a[3]),
+        up_pack4(a[4], a[5], a[6], a[7]),
+        0, 0
+    );
+}
+
+fn up_pack_arr12(a: [Int; 12]) -> IVec4 {
+    return ivec4(
+        up_pack4(a[0], a[1], a[2], a[3]),
+        up_pack4(a[4], a[5], a[6], a[7]),
+        up_pack4(a[8], a[9], a[10], a[11]),
+        0
+    );
+}
+
+fn up_pack_arr16(a: [Int; 16]) -> IVec4 {
+    return ivec4(
+        up_pack4(a[0], a[1], a[2], a[3]),
+        up_pack4(a[4], a[5], a[6], a[7]),
+        up_pack4(a[8], a[9], a[10], a[11]),
+        up_pack4(a[12], a[13], a[14], a[15])
+    );
+}
+
+fn up_pack_arr20_t0(a: [Int; 20]) -> IVec4 {
+    return ivec4(
+        up_pack4(a[0], a[1], a[2], a[3]),
+        up_pack4(a[4], a[5], a[6], a[7]),
+        up_pack4(a[8], a[9], a[10], a[11]),
+        up_pack4(a[12], a[13], a[14], a[15])
+    );
+}
+
+fn up_pack_arr20_t1(a: [Int; 20]) -> IVec4 {
+    return ivec4(up_pack4(a[16], a[17], a[18], a[19]), 0, 0, 0);
+}
+
+fn up_pack_arr24_t0(a: [Int; 24]) -> IVec4 {
+    return ivec4(
+        up_pack4(a[0], a[1], a[2], a[3]),
+        up_pack4(a[4], a[5], a[6], a[7]),
+        up_pack4(a[8], a[9], a[10], a[11]),
+        up_pack4(a[12], a[13], a[14], a[15])
+    );
+}
+
+fn up_pack_arr24_t1(a: [Int; 24]) -> IVec4 {
+    return ivec4(
+        up_pack4(a[16], a[17], a[18], a[19]),
+        up_pack4(a[20], a[21], a[22], a[23]),
+        0, 0
+    );
+}
+
+/// Formats an integer into packed `t0` (up to 16 chars, runs on JIT).
+fn up_pack_int(n: Int) -> IVec4 {
+    let w = min(16, digit_count(n));
+    let c0 = if 0 < w { digit_code(n, 0) } else { 0 };
+    let c1 = if 1 < w { digit_code(n, 1) } else { 0 };
+    let c2 = if 2 < w { digit_code(n, 2) } else { 0 };
+    let c3 = if 3 < w { digit_code(n, 3) } else { 0 };
+    let c4 = if 4 < w { digit_code(n, 4) } else { 0 };
+    let c5 = if 5 < w { digit_code(n, 5) } else { 0 };
+    let c6 = if 6 < w { digit_code(n, 6) } else { 0 };
+    let c7 = if 7 < w { digit_code(n, 7) } else { 0 };
+    let c8 = if 8 < w { digit_code(n, 8) } else { 0 };
+    let c9 = if 9 < w { digit_code(n, 9) } else { 0 };
+    let c10 = if 10 < w { digit_code(n, 10) } else { 0 };
+    let c11 = if 11 < w { digit_code(n, 11) } else { 0 };
+    return ivec4(up_pack4(c0, c1, c2, c3), up_pack4(c4, c5, c6, c7), up_pack4(c8, c9, c10, c11), 0);
+}
+
+/// Formats a decimal float with `places` fractional digits into packed `t0` (runs on JIT).
+fn up_pack_float(val: Float, places: Int) -> IVec4 {
+    let w = min(16, number_width(val, places));
+    let c0 = if 0 < w { number_code(val, places, 0) } else { 0 };
+    let c1 = if 1 < w { number_code(val, places, 1) } else { 0 };
+    let c2 = if 2 < w { number_code(val, places, 2) } else { 0 };
+    let c3 = if 3 < w { number_code(val, places, 3) } else { 0 };
+    let c4 = if 4 < w { number_code(val, places, 4) } else { 0 };
+    let c5 = if 5 < w { number_code(val, places, 5) } else { 0 };
+    let c6 = if 6 < w { number_code(val, places, 6) } else { 0 };
+    let c7 = if 7 < w { number_code(val, places, 7) } else { 0 };
+    let c8 = if 8 < w { number_code(val, places, 8) } else { 0 };
+    let c9 = if 9 < w { number_code(val, places, 9) } else { 0 };
+    let c10 = if 10 < w { number_code(val, places, 10) } else { 0 };
+    let c11 = if 11 < w { number_code(val, places, 11) } else { 0 };
+    return ivec4(up_pack4(c0, c1, c2, c3), up_pack4(c4, c5, c6, c7), up_pack4(c8, c9, c10, c11), 0);
+}
+
+fn up_hex_ch(n: Int) -> Int {
+    let d = clamp(n, 0, 15);
+    return if d < 10 { 48 + d } else { 55 + d };
+}
+
+/// Formats `#RRGGBB` into packed `t0` (7 ASCII chars, runs on JIT).
+fn up_pack_hex(rgb: Vec3) -> IVec4 {
+    let ri = clamp(int(round(saturate(rgb.x) * 255.0)), 0, 255);
+    let gi = clamp(int(round(saturate(rgb.y) * 255.0)), 0, 255);
+    let bi = clamp(int(round(saturate(rgb.z) * 255.0)), 0, 255);
+    return ivec4(
+        up_pack4(35, up_hex_ch(ri / 16), up_hex_ch(ri % 16), up_hex_ch(gi / 16)),
+        up_pack4(up_hex_ch(gi % 16), up_hex_ch(bi / 16), up_hex_ch(bi % 16), 0),
+        0, 0
+    );
+}
