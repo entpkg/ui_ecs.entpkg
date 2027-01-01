@@ -1,0 +1,249 @@
+// Analytical SDF Vector Micro-Icon Library (28 Icons) & Pure HSV/RGB Color Picker Math (`ui_ecs@1`).
+// Resolution-independent icons rendered with zero texture atlases, plus exact ColorWheel hit-test & math.
+use "ui.entpkg";
+
+fn ui_seg_d(p: Vec2, a: Vec2, b: Vec2) -> Float {
+    let ab = b - a;
+    let t = saturate(dot(p - a, ab) / max(dot(ab, ab), 0.0001));
+    return length(p - a - ab * t);
+}
+
+/// Resolution-independent analytical SDF vector micro-icons (`p` in `[-1, 1]` centered inside button).
+///  0=Pen       1=Eraser    2=Line      3=Rect      4=Circle    5=Bucket    6=Picker    7=SymX
+///  8=Play      9=Pause    10=Stop     11=Maximize 12=Restore  13=Close/X  14=Plus     15=Minus
+/// 16=Check    17=Search   18=Menu     19=Eye      20=Lock     21=Trash    22=Copy     23=Undo
+/// 24=Redo     25=Grid     26=Gear     27=Layers
+fn ui_icon_alpha(id: Int, p: Vec2) -> Float {
+    if id == 0 {
+        let u = (p.x + p.y) * 0.707;
+        let v = (p.y - p.x) * 0.707;
+        let shaft = max(abs(u) - 0.16, abs(v) - 0.56);
+        let tip = length(p - vec2(-0.46, 0.46)) - 0.18;
+        return cover(min(shaft, tip) * 7.5);
+    }
+    if id == 1 {
+        let u = (p.x + p.y) * 0.707;
+        let v = (p.y - p.x) * 0.707;
+        let d = max(abs(u) - 0.28, abs(v) - 0.48);
+        let cut = abs(v + 0.05) - 0.06;
+        return cover(max(d, -cut) * 7.5);
+    }
+    if id == 2 {
+        let a = vec2(-0.52, 0.52);
+        let b = vec2(0.52, -0.52);
+        let seg = ui_seg_d(p, a, b) - 0.11;
+        let ends = min(length(p - a) - 0.17, length(p - b) - 0.17);
+        return cover(min(seg, ends) * 7.5);
+    }
+    if id == 3 {
+        let outer = max(abs(p.x), abs(p.y)) - 0.56;
+        let inner = max(abs(p.x), abs(p.y)) - 0.34;
+        return cover(max(outer, -inner) * 7.5);
+    }
+    if id == 4 {
+        return cover((abs(length(p) - 0.46) - 0.11) * 7.5);
+    }
+    if id == 5 {
+        let bp = p - vec2(-0.14, 0.04);
+        let u = (bp.x + bp.y) * 0.707;
+        let v = (bp.y - bp.x) * 0.707;
+        let can = max(abs(u) - 0.30, abs(v) - 0.34);
+        let rim = max(abs(u - 0.24) - 0.07, abs(v) - 0.38);
+        let spout = max(abs(p.x - 0.36) - 0.08, abs(p.y - 0.08) - 0.22);
+        let drop = length((p - vec2(0.42, 0.38)) * vec2(1.25, 0.85)) - 0.20;
+        return cover(min(min(can, rim), min(spout, drop)) * 7.5);
+    }
+    if id == 6 {
+        let ring_d = abs(length(p) - 0.40) - 0.09;
+        let hbar = max(abs(p.x) - 0.62, abs(p.y) - 0.08);
+        let vbar = max(abs(p.y) - 0.62, abs(p.x) - 0.08);
+        return cover(min(ring_d, min(hbar, vbar)) * 7.5);
+    }
+    if id == 7 {
+        let axis = max(abs(p.x) - 0.07, abs(p.y) - 0.62);
+        let lw = length(p - vec2(-0.42, 0.0)) - 0.20;
+        let rw = length(p - vec2(0.42, 0.0)) - 0.20;
+        return cover(min(axis, min(lw, rw)) * 7.5);
+    }
+    if id == 8 {
+        let d = max(max(-p.x - 0.36, abs(p.y) - (0.50 - (p.x + 0.36) * 0.56)), p.x - 0.52);
+        return cover(d * 7.5);
+    }
+    if id == 9 {
+        let b1 = max(abs(p.x + 0.24) - 0.13, abs(p.y) - 0.46);
+        let b2 = max(abs(p.x - 0.24) - 0.13, abs(p.y) - 0.46);
+        return cover(min(b1, b2) * 7.5);
+    }
+    if id == 10 {
+        return cover((max(abs(p.x), abs(p.y)) - 0.38) * 7.5);
+    }
+    if id == 11 {
+        let outer = max(abs(p.x), abs(p.y)) - 0.52;
+        let inner = max(abs(p.x), abs(p.y)) - 0.30;
+        return cover(max(outer, -inner) * 7.0);
+    }
+    if id == 12 {
+        let s1 = max(max(abs(p.x - 0.12), abs(p.y + 0.12)) - 0.38, -(max(abs(p.x - 0.12), abs(p.y + 0.12)) - 0.20));
+        let s2 = max(max(abs(p.x + 0.14), abs(p.y - 0.14)) - 0.38, -(max(abs(p.x + 0.14), abs(p.y - 0.14)) - 0.20));
+        return cover(min(s1, s2) * 7.0);
+    }
+    if id == 13 {
+        let d1 = ui_seg_d(p, vec2(-0.44, -0.44), vec2(0.44, 0.44)) - 0.11;
+        let d2 = ui_seg_d(p, vec2(-0.44, 0.44), vec2(0.44, -0.44)) - 0.11;
+        return cover(min(d1, d2) * 7.5);
+    }
+    if id == 14 {
+        let h = max(abs(p.x) - 0.52, abs(p.y) - 0.11);
+        let v = max(abs(p.y) - 0.52, abs(p.x) - 0.11);
+        return cover(min(h, v) * 7.5);
+    }
+    if id == 15 {
+        return cover(max(abs(p.x) - 0.52, abs(p.y) - 0.11) * 7.5);
+    }
+    if id == 16 {
+        let a = ui_seg_d(p, vec2(-0.50, 0.04), vec2(-0.12, 0.44)) - 0.12;
+        let b = ui_seg_d(p, vec2(-0.12, 0.44), vec2(0.54, -0.38)) - 0.12;
+        return cover(min(a, b) * 7.5);
+    }
+    if id == 17 {
+        let lens = abs(length(p - vec2(-0.14, -0.14)) - 0.36) - 0.10;
+        let handle = ui_seg_d(p, vec2(0.14, 0.14), vec2(0.56, 0.56)) - 0.11;
+        return cover(min(lens, handle) * 7.5);
+    }
+    if id == 18 {
+        let b0 = max(abs(p.x) - 0.54, abs(p.y + 0.36) - 0.09);
+        let b1 = max(abs(p.x) - 0.54, abs(p.y) - 0.09);
+        let b2 = max(abs(p.x) - 0.54, abs(p.y - 0.36) - 0.09);
+        return cover(min(b0, min(b1, b2)) * 7.5);
+    }
+    if id == 19 {
+        let lid = abs(length(p * vec2(0.75, 1.35)) - 0.46) - 0.09;
+        let pupil = length(p) - 0.20;
+        return cover(min(lid, pupil) * 7.5);
+    }
+    if id == 20 {
+        let body = max(abs(p.x) - 0.42, abs(p.y - 0.18) - 0.32);
+        let shackle = max(abs(length(p - vec2(0.0, -0.14)) - 0.26) - 0.09, p.y + 0.14);
+        return cover(min(body, shackle) * 7.5);
+    }
+    if id == 21 {
+        let lid = max(abs(p.x) - 0.48, abs(p.y + 0.40) - 0.08);
+        let bin = max(max(abs(p.x) - 0.34, abs(p.y - 0.10) - 0.40), -(max(abs(p.x) - 0.20, abs(p.y - 0.10) - 0.26)));
+        return cover(min(lid, bin) * 7.5);
+    }
+    if id == 22 {
+        let b1 = max(max(abs(p.x - 0.14), abs(p.y - 0.14)) - 0.34, -(max(abs(p.x - 0.14), abs(p.y - 0.14)) - 0.18));
+        let b2 = max(max(abs(p.x + 0.14), abs(p.y + 0.14)) - 0.34, -(max(abs(p.x + 0.14), abs(p.y + 0.14)) - 0.18));
+        return cover(min(b1, b2) * 7.5);
+    }
+    if id == 23 {
+        let arc = max(abs(length(p - vec2(0.06, 0.12)) - 0.40) - 0.10, p.y - 0.36);
+        let head = min(ui_seg_d(p, vec2(-0.36, -0.20), vec2(-0.56, 0.02)), ui_seg_d(p, vec2(-0.36, -0.20), vec2(-0.14, -0.04))) - 0.10;
+        return cover(min(arc, head) * 7.5);
+    }
+    if id == 24 {
+        let arc = max(abs(length(p - vec2(-0.06, 0.12)) - 0.40) - 0.10, p.y - 0.36);
+        let head = min(ui_seg_d(p, vec2(0.36, -0.20), vec2(0.56, 0.02)), ui_seg_d(p, vec2(0.36, -0.20), vec2(0.14, -0.04))) - 0.10;
+        return cover(min(arc, head) * 7.5);
+    }
+    if id == 25 {
+        let gx = abs(abs(p.x) - 0.22) - 0.06;
+        let gy = abs(abs(p.y) - 0.22) - 0.06;
+        let crop = max(abs(p.x), abs(p.y)) - 0.56;
+        return cover(max(min(gx, gy), crop) * 7.5);
+    }
+    if id == 26 {
+        let r = length(p);
+        let ang = atan2(p.y, p.x);
+        let teeth = 0.48 + 0.10 * cos(ang * 6.0);
+        return cover(max(r - teeth, -(r - 0.22)) * 7.5);
+    }
+    // 27: Stacked diamond layers
+    let d0 = abs(p.x) * 0.8 + abs(p.y + 0.24) * 1.5 - 0.44;
+    let d1 = abs(abs(p.x) * 0.8 + abs(p.y - 0.14) * 1.5 - 0.44) - 0.08;
+    return cover(min(d0, d1) * 7.5);
+}
+
+// ---------------------------------------------------------------- pure HSV <-> RGB & ColorWheel math
+
+/// Converts HSV (`h in [0,1)`, `s in [0,1]`, `v in [0,1]`) to linear/sRGB `Vec3`.
+fn ui_hsv_to_rgb(hsv: Vec3) -> Vec3 {
+    let h = fract(hsv.x) * 6.0;
+    let s = saturate(hsv.y);
+    let v = saturate(hsv.z);
+    let c = v * s;
+    let x = c * (1.0 - abs(fract(h * 0.5) * 2.0 - 1.0));
+    let m = v - c;
+    let rgb = if h < 1.0 { vec3(c, x, 0.0) }
+        else if h < 2.0 { vec3(x, c, 0.0) }
+        else if h < 3.0 { vec3(0.0, c, x) }
+        else if h < 4.0 { vec3(0.0, x, c) }
+        else if h < 5.0 { vec3(x, 0.0, c) }
+        else { vec3(c, 0.0, x) };
+    return rgb + vec3(m, m, m);
+}
+
+/// Converts RGB (`[0,1]^3`) to HSV (`Vec3(h, s, v)` in `[0,1]^3`).
+fn ui_rgb_to_hsv(rgb: Vec3) -> Vec3 {
+    let r = saturate(rgb.x);
+    let g = saturate(rgb.y);
+    let b = saturate(rgb.z);
+    let hi = max(r, max(g, b));
+    let lo = min(r, min(g, b));
+    let d = hi - lo;
+    let h = if d < 0.0001 {
+        0.0
+    } else if hi == r {
+        fract(((g - b) / d) / 6.0)
+    } else if hi == g {
+        fract(((b - r) / d + 2.0) / 6.0)
+    } else {
+        fract(((r - g) / d + 4.0) / 6.0)
+    };
+    let s = if hi > 0.0001 { d / hi } else { 0.0 };
+    return vec3(h, s, hi);
+}
+
+/// Shared geometry for a Hue Ring + inscribed Saturation/Value square inside `r`.
+/// Returns `vec4(cx, cy, r_outer, r_inner)`.
+fn ui_color_wheel_geom(r: Rect) -> Vec4 {
+    let c = rect_middle(r);
+    let rad = max(min(r.hi.x - r.lo.x, r.hi.y - r.lo.y) * 0.46, 16.0);
+    let rin = rad * 0.74;
+    return vec4(c.x, c.y, rad, rin);
+}
+
+/// Pure hit-test & value picker for the HSV ColorWheel inside `r`.
+/// `zone_lock`: `0`=auto-detect zone on press, `1`=locked to Hue ring, `2`=locked to SV square.
+/// Returns `vec4(h, s, v, active_zone)` where `active_zone` is `0` (miss), `1` (Hue ring), or `2` (SV square).
+fn ui_color_wheel_pick(r: Rect, cur_hsv: Vec3, q: Vec2, zone_lock: Int) -> Vec4 {
+    let g = ui_color_wheel_geom(r);
+    let c = g.xy;
+    let rout = g.z;
+    let rin = g.w;
+    let sq_h = rin * 0.66;
+    let d = q - c;
+    let dist = length(d);
+
+    let zone = if zone_lock == 1 || zone_lock == 2 {
+        zone_lock
+    } else if dist >= rin - 2.0 && dist <= rout + 4.0 {
+        1
+    } else if abs(d.x) <= sq_h + 2.0 && abs(d.y) <= sq_h + 2.0 {
+        2
+    } else {
+        0
+    };
+
+    if zone == 1 {
+        let ang = atan2(d.y, d.x);
+        let h = fract(ang / 6.2831853);
+        return vec4(h, cur_hsv.y, cur_hsv.z, 1.0);
+    }
+    if zone == 2 {
+        let s = saturate((d.x + sq_h) / max(sq_h * 2.0, 1.0));
+        let v = saturate(1.0 - (d.y + sq_h) / max(sq_h * 2.0, 1.0));
+        return vec4(cur_hsv.x, s, v, 2.0);
+    }
+    return vec4(cur_hsv.x, cur_hsv.y, cur_hsv.z, 0.0);
+}

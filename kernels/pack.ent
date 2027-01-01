@@ -137,3 +137,24 @@ fn up_pack_hex(rgb: Vec3) -> IVec4 {
         0, 0
     );
 }
+
+/// Renders up to 32 bit-packed ASCII characters `(t0, t1)` using a 6x8 bitmap `Atlas`.
+fn ui_packed_ink(font: Atlas, t0: IVec4, t1: IVec4, len: Int, px: IVec2, origin: IVec2) -> Bool {
+    if len <= 0 || px.x < origin.x || px.y < origin.y { return false; }
+    let t = px - origin;
+    let col = t.x / 6;
+    if col < 0 || col >= len || t.y > 7 { return false; }
+    let code = up_unpack_char(t0, t1, col);
+    if code <= 32 { return false; }
+    return glyph_ink(font, code, t.x % 6, t.y);
+}
+
+/// Unified bitmap text ink query supporting both fixed-stride `words` slots (`slot >= 0`)
+/// and JIT bit-packed inline strings (`slot < 0`).
+fn ui_text_ink(font: Atlas, words: Codes, stride: Int, slot: Int, t0: IVec4, t1: IVec4, len: Int, px: IVec2, origin: IVec2) -> Bool {
+    if slot >= 0 {
+        let st = max(stride, 1);
+        return codes_ink(font, words, slot * st, st, px, origin, 1);
+    }
+    return ui_packed_ink(font, t0, t1, len, px, origin);
+}

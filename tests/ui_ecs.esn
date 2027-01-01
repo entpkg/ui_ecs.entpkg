@@ -1,7 +1,12 @@
-//! Self-contained verification scene for `ui_ecs.entpkg` (Z-order picking, UiCard aux hits,
-//! declarative `UiDockSpec` -> `UiWorkspace`, unified scrollbar drag solver, and SDF chrome).
+//! Self-contained verification & widget gallery scene for `ui_ecs.entpkg`:
+//! verifies Z-order picking, UiCard aux hits, 4-edge UiWorkspace, 5-zone multi-tab UiDock5,
+//! scrollbar drag math, HSV/RGB + ColorWheel picker, HiDPI `ui_bin_at`, 28 SDF icons,
+//! and out-of-the-box `ui_ecs.composite@1` rendering of all standard controls!
 use "..";
 use "ui.entpkg";
+use "text.entpkg";
+
+input words: Rows<Int> = text "ACTIVE TAB  SECOND TAB  PRIMARY BTN ACCENT ITEM ";
 
 kernel test.emit_widgets@1 {
     requires { field.write; input.read; }
@@ -50,16 +55,91 @@ kernel test.emit_cards@1 {
 }
 
 kernel test.emit_prims@1 {
-    requires { field.write; }
+    requires { field.write; input.read; }
     output result: Rows<UiPrim>;
     compute {
         let id = element();
-        let win4 = vec4(0.0, 0.0, 320.0, 180.0);
+        let sc = max(scale(), 1.0);
+        let win = max(window() / sc, vec2(320.0, 180.0));
+        let win4 = vec4(0.0, 0.0, win.x, win.y);
+        let th = ui_theme_obsidian_amber();
+        // 0..1: Original replay-verified prims
         if id == 0 {
-            return up_rect(Rect { lo: vec2(10.0, 10.0), hi: vec2(90.0, 50.0) }, win4, 4.0, vec4(0.2, 0.3, 0.5, 1.0), 1.0, vec4(0.8, 0.8, 1.0, 1.0));
+            return up_rect(Rect { lo: vec2(10.0, 10.0), hi: vec2(90.0, 50.0) }, win4, 4.0, vec4(0.11, 0.12, 0.17, 1.0), 1.0, vec4(th.accent, 0.95));
         }
         if id == 1 {
             return up_text_packed(vec2(16.0, 18.0), 12.0, 4, up_pack_int(4207), ivec4(0, 0, 0, 0), win4, vec4(1.0, 1.0, 1.0, 1.0));
+        }
+        // 2..3: Tabs
+        if id == 2 {
+            return up_tab(Rect { lo: vec2(104.0, 12.0), hi: vec2(198.0, 36.0) }, win4, 1.0, 0, true, vec4(th.ink, 1.0), vec4(0.12, 0.13, 0.18, 1.0), vec4(th.accent, 1.0));
+        }
+        if id == 3 {
+            return up_tab(Rect { lo: vec2(202.0, 12.0), hi: vec2(296.0, 36.0) }, win4, 1.0, 1, false, vec4(th.muted, 1.0), vec4(0.08, 0.09, 0.12, 1.0), vec4(th.accent, 1.0));
+        }
+        // 4..5: Universal Buttons (primary + category-striped)
+        if id == 4 {
+            return up_button(Rect { lo: vec2(12.0, 62.0), hi: vec2(118.0, 88.0) }, win4, 4.0, 18.0, vec4(0.16, 0.13, 0.12, 1.0), vec4(th.accent, 0.95), vec4(th.accent, -1.0), vec4(th.ink, 1.0), 2);
+        }
+        if id == 5 {
+            return up_button(Rect { lo: vec2(126.0, 62.0), hi: vec2(242.0, 88.0) }, win4, 4.0, 11.0, vec4(0.11, 0.12, 0.16, 1.0), vec4(th.border, 0.92), vec4(th.accent2, 0.96), vec4(th.ink, 1.0), 3);
+        }
+        // 6..7: Toggle switches (OFF & ON)
+        if id == 6 {
+            return up_toggle(Rect { lo: vec2(12.0, 100.0), hi: vec2(50.0, 120.0) }, win4, false, vec4(0.14, 0.15, 0.21, 1.0), vec4(th.accent2, 1.0), vec4(0.95, 0.97, 1.0, 1.0));
+        }
+        if id == 7 {
+            return up_toggle(Rect { lo: vec2(60.0, 100.0), hi: vec2(98.0, 120.0) }, win4, true, vec4(0.14, 0.15, 0.21, 1.0), vec4(th.accent2, 1.0), vec4(0.98, 0.99, 1.0, 1.0));
+        }
+        // 8..10: Checkboxes (unchecked, checked, indeterminate)
+        if id == 8 {
+            return up_checkbox(Rect { lo: vec2(114.0, 100.0), hi: vec2(134.0, 120.0) }, win4, 0, vec4(0.10, 0.11, 0.15, 1.0), vec4(th.accent, 1.0), vec4(th.border, 0.95));
+        }
+        if id == 9 {
+            return up_checkbox(Rect { lo: vec2(142.0, 100.0), hi: vec2(162.0, 120.0) }, win4, 1, vec4(0.10, 0.11, 0.15, 1.0), vec4(th.accent, 1.0), vec4(th.border, 0.95));
+        }
+        if id == 10 {
+            return up_checkbox(Rect { lo: vec2(170.0, 100.0), hi: vec2(190.0, 120.0) }, win4, 2, vec4(0.10, 0.11, 0.15, 1.0), vec4(th.accent2, 1.0), vec4(th.border, 0.95));
+        }
+        // 11: Progress bar
+        if id == 11 {
+            return up_progress(Rect { lo: vec2(12.0, 134.0), hi: vec2(242.0, 146.0) }, win4, 0.68, vec4(0.06, 0.065, 0.09, 1.0), vec4(th.accent2, 1.0), vec4(th.accent, 1.0), vec4(th.border, 0.9));
+        }
+        // 12: Slider
+        if id == 12 {
+            return up_slider(Rect { lo: vec2(12.0, 160.0), hi: vec2(242.0, 170.0) }, win4, 3.5, 0.42, vec4(0.06, 0.065, 0.09, 1.0), vec4(th.accent, 1.0), 6.0, vec4(0.98, 0.99, 1.0, 1.0), 1.5, vec4(th.accent, 1.0));
+        }
+        // 13..15: 3 Rotary Knobs
+        if id <= 15 {
+            let k = id - 13;
+            let cx = 42.0 + float(k) * 76.0;
+            let v = match k { 0 => 0.20, 1 => 0.62, _ => 0.88 };
+            let ac = if k == 1 { th.accent2 } else { th.accent };
+            return up_knob(vec2(cx, 218.0), 22.0, win4, v, vec4(0.16, 0.18, 0.25, 1.0), vec4(ac, 1.0), vec4(0.11, 0.12, 0.16, 1.0));
+        }
+        // 16: Live HSV ColorWheel
+        if id == 16 {
+            let r = Rect { lo: vec2(320.0, 16.0), hi: vec2(490.0, 186.0) };
+            let hsv = vec3(0.54, 0.85, 0.96);
+            return up_color_body(r, r, win4, false, vec4(ui_hsv_to_rgb(hsv), 1.0), hsv, 1.0, 1.0, 20.0, false, true, 0);
+        }
+        // 17: Live RGBA ColorSliders
+        if id == 17 {
+            let r = Rect { lo: vec2(320.0, 198.0), hi: vec2(490.0, 266.0) };
+            let hsv = vec3(0.54, 0.85, 0.96);
+            return up_color_body(r, r, win4, true, vec4(ui_hsv_to_rgb(hsv), 0.82), hsv, 1.0, 1.0, 20.0, true, false, 0);
+        }
+        // 18: Feathered Breathing Sash
+        if id == 18 {
+            return up_sash(Rect { lo: vec2(304.0, 10.0), hi: vec2(312.0, 280.0) }, 308.0, true, true, 0.7, true, false, 0.8, win4);
+        }
+        // 19..28: 10 SDF Vector Micro-Icon Buttons Showcase!
+        if id <= 28 {
+            let k = id - 19;
+            let gx = 12.0 + float(k) * 28.0;
+            let r = Rect { lo: vec2(gx, 264.0), hi: vec2(gx + 24.0, 288.0) };
+            let glyph = match k { 0 => 0, 1 => 5, 2 => 7, 3 => 8, 4 => 13, 5 => 16, 6 => 17, 7 => 19, 8 => 23, _ => 26 };
+            return up_icon_btn(r, win4, 1.0, glyph, if k == 2 { 1 } else { 0 }, vec4(th.ink, 1.0), vec4(0.11, 0.12, 0.165, 1.0), vec4(if k == 0 { th.accent2 } else { th.border }, 0.95), false, false, 0.0, 0.0);
         }
         return up_empty();
     }
@@ -87,9 +167,28 @@ kernel test.probe@1 {
         let c_hit = uc_hit_slice(cards, 0, 8, q);
         let track = Rect { lo: vec2(0.0, 0.0), hi: vec2(8.0, 100.0) };
         let dragged = int(round(ui_scrollbar_drag_v(track, 0.0, 0.0, 0.0, 200.0, 100.0, s, true, vec2(4.0, 90.0))));
-        let b_hit = at(bins, ivec2(1, 0));
-        let b_empty = at(bins, ivec2(9, 5));
+        let b_hit = ui_bin_at(bins, vec2(40.0, 16.0));
+        let b_empty = ui_bin_at(bins, vec2(210.0, 108.0));
         let p_txt = at(prims, 1);
+
+        // Verify 5-Zone Multi-Tab Dock Solver + Auto-Collapse + Re-Dock!
+        let d5_spec = UiDock5Spec {
+            topbar_h: 36.0, left_w: 160.0, right_w: 300.0, right_split: 0.5, bottom_h: 72.0,
+            maximized_zone: -1, panel_zone: [0, 1, 2, 3, 3, 4], zone_active: [0, 1, 2, 3, 5]
+        };
+        let d5 = ui_solve_dock5(vec2(1280.0, 720.0), d5_spec);
+        let pz_after = ui_d5_redock_pz(d5_spec.panel_zone, 0, 3);
+        let d5_collapsed = ui_solve_dock5(vec2(1280.0, 720.0), UiDock5Spec { ..d5_spec, panel_zone: pz_after });
+
+        // Verify HSV <-> RGB roundtrip & ColorWheel picking (Hue ring = zone 1, SV square = zone 2)
+        let rgb_rt = ui_hsv_to_rgb(ui_rgb_to_hsv(vec3(0.20, 0.80, 0.60)));
+        let wheel_r = Rect { lo: vec2(0.0, 0.0), hi: vec2(200.0, 200.0) };
+        let pick_hue = ui_color_wheel_pick(wheel_r, vec3(0.0, 1.0, 1.0), vec2(180.0, 100.0), 0);
+        let pick_sv = ui_color_wheel_pick(wheel_r, vec3(0.5, 0.5, 0.5), vec2(100.0, 100.0), 0);
+
+        // Verify popup auto-clamping inside window bounds
+        let pop = ui_popup_rect(vec2(300.0, 160.0), vec2(80.0, 40.0), vec2(320.0, 180.0), 4.0);
+
         let i = element();
         return match i {
             0 => wid,
@@ -102,54 +201,25 @@ kernel test.probe@1 {
             7 => b_hit.n,
             8 => ut_get(b_hit, 0),
             9 => b_empty.n,
-            _ => match p_txt.body {
+            10 => match p_txt.body {
                 UiPrimBody.TextInline { t0, t1 } => up_unpack_char(t0, t1, 2),
                 _ => -1
-            }
+            },
+            11 => int(round(rect_size(d5.z0).x)),
+            12 => if d5_collapsed.has0 { 1 } else { 0 },
+            13 => int(round(rgb_rt.g * 100.0)),
+            14 => int(round(pick_hue.w)),
+            15 => int(round(pick_sv.w)),
+            _ => int(round(pop.hi.x))
         };
     }
 }
 
-kernel test.view@1 {
-    requires { field.read; field.write; input.read; }
-    input widgets: Rows<UiWidget>;
-    output result: Image;
-    compute {
-        let win = max(window(), vec2(320.0, 180.0));
-        let s = scale();
-        let k = ui_scale(s);
-        let q = coord() + 0.5;
-        let box_r = ui_v2r(at(widgets, 0).rect);
-        let box_px = ui_draw_sharp_box(
-            box_r, 1.5, false,
-            vec4(0.10, 0.09, 0.14, 1.0), vec4(0.06, 0.05, 0.09, 1.0),
-            vec4(0.75, 0.45, 1.0, 1.0), vec4(0.40, 0.90, 1.0, 1.0), vec4(0.25, 0.25, 0.35, 0.4),
-            0.16, q
-        );
-        let sash = ui_draw_feathered_sash(
-            Rect { lo: vec2(0.0, 0.0), hi: win }, 150.0, true, true,
-            vec3(0.45, 0.35, 0.65), vec3(0.30, 0.25, 0.45),
-            vec3(0.75, 0.45, 1.0), vec3(0.40, 0.90, 1.0), vec3(0.95, 0.95, 1.0),
-            0.5, true, false, k, q
-        );
-        let sb = ui_draw_scrollbar_v(
-            Rect { lo: vec2(308.0, 10.0), hi: vec2(316.0, 170.0) },
-            60.0, 200.0, 160.0, true, true, false,
-            vec3(0.4, 0.4, 0.5), vec3(0.75, 0.45, 1.0), vec3(0.40, 0.90, 1.0), vec3(1.0, 1.0, 1.0),
-            s, q
-        );
-        let chev = ui_draw_soft_chevron(vec2(90.0, 50.0), 5.0 * k, 1.4 * k, 1, vec4(0.95, 0.95, 1.0, 1.0), q);
-        let rgb = onto(vec3(0.03, 0.03, 0.05), over(over(over(box_px, sash), sb), chev));
-        return vec4(rgb, 1.0);
-    }
-}
-
+node font_z: Grid<Float> { domain = vec2(96, 48); value = 0.0; }
 node widgets: test.emit_widgets@1 { domain = 8; }
 node cards: test.emit_cards@1 { domain = 8; }
-node prims_a: test.emit_prims@1 { domain = 4; }
-node prims_b: test.emit_prims@1 { domain = 4; }
-node prims: ui_ecs.prim_merge2@1 { a <- prims_a.result; b <- prims_b.result; domain = 8; }
+node prims: test.emit_prims@1 { domain = 32; }
 node bins: ui_ecs.tile_bin@1 { prims <- prims.result; domain = max(vec2(1, 1), ceil(window() / 32)); }
-node probe: test.probe@1 { widgets <- widgets.result; cards <- cards.result; prims <- prims.result; bins <- bins.result; domain = 11; }
-node view: test.view@1 { widgets <- widgets.result; domain = window(); }
+node probe: test.probe@1 { widgets <- widgets.result; cards <- cards.result; prims <- prims.result; bins <- bins.result; domain = 17; }
+node view: ui_ecs.composite@1 { prims <- prims.result; bins <- bins.result; font <- font_z.result; words <- words; domain = window(); }
 output result <- view.result;

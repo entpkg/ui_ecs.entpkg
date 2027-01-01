@@ -40,6 +40,11 @@ type UiPrimBody = enum {
     ColorSwatch { rgba: Vec4; bd: Vec4; p: Vec4; is_rgba: Int; },
     ColorWheel { card: Vec4; rgba: Vec4; hsv_s: Vec4; p: Vec4; flags: Int; zone: Int; },
     ColorSliders { card: Vec4; rgba: Vec4; hsv_s: Vec4; p: Vec4; flags: Int; zone: Int; },
+    Button { r: Vec4; bg: Vec4; bd: Vec4; deco: Vec4; ink: Vec4; p: Vec4; t0: IVec4; t1: IVec4; slot: Int; len: Int; },
+    Toggle { r: Vec4; bg: Vec4; accent: Vec4; thumb: Vec4; p: Vec4; on: Int; },
+    Checkbox { r: Vec4; bg: Vec4; accent: Vec4; bd: Vec4; p: Vec4; state: Int; },
+    Progress { r: Vec4; track: Vec4; fill_lo: Vec4; fill_hi: Vec4; bd: Vec4; p: Vec4; },
+    Knob { center: Vec4; track: Vec4; accent: Vec4; knob: Vec4; p: Vec4; },
     Custom { v0: Vec4; v1: Vec4; v2: Vec4; v3: Vec4; v4: Vec4; p: Vec4; iv0: IVec4; iv1: IVec4; a0: Int; a1: Int; }
 };
 
@@ -107,6 +112,21 @@ fn ut_get(bin: UiTileBin, k: Int) -> Int {
         2 => v.z,
         _ => v.w
     };
+}
+
+/// HiDPI-safe 32x32 tile coordinate lookup for logical point `q = (coord() + 0.5) / max(scale(), 1.0)`.
+/// Automatically casts `size(bins)` to `Int` and clamps inside bounds on both 1x and 2x Retina displays!
+fn ui_bin_coord(bins: Grid<UiTileBin>, q: Vec2) -> IVec2 {
+    let bsz = size(bins);
+    return ivec2(
+        clamp(int(floor(q.x / 32.0)), 0, max(int(bsz.x) - 1, 0)),
+        clamp(int(floor(q.y / 32.0)), 0, max(int(bsz.y) - 1, 0))
+    );
+}
+
+/// Fetches the `UiTileBin` covering logical point `q` safely on both 1x and HiDPI displays.
+fn ui_bin_at(bins: Grid<UiTileBin>, q: Vec2) -> UiTileBin {
+    return at(bins, ui_bin_coord(bins, q));
 }
 
 // ---------------------------------------------------------------- declarative `UiPrim` constructors
@@ -377,6 +397,90 @@ fn up_color_body(body_r: Rect, card: Rect, clip: Vec4, sliders_mode: Bool, rgba:
             UiPrimBody.ColorSliders { card: card_v, rgba: rgba, hsv_s: hsv_s, p: pp, flags: flags, zone: zone }
         } else {
             UiPrimBody.ColorWheel { card: card_v, rgba: rgba, hsv_s: hsv_s, p: pp, flags: flags, zone: zone }
+        }
+    };
+}
+
+/// Universal labeled button pill using a fixed-stride `words` slot (`deco.a > 0` draws left accent stripe, `deco.a < -0.5` draws status dot).
+fn up_button(r: Rect, clip: Vec4, radius: Float, xpad: Float, bg: Vec4, bd: Vec4, deco: Vec4, ink: Vec4, label_slot: Int) -> UiPrim {
+    return UiPrim {
+        rect: vec4(r.lo.x - 1.5, r.lo.y - 1.5, r.hi.x + 1.5, r.hi.y + 1.5),
+        clip: clip,
+        body: UiPrimBody.Button {
+            r: vec4(r.lo.x, r.lo.y, r.hi.x, r.hi.y),
+            bg: bg, bd: bd, deco: deco, ink: ink,
+            p: vec4(radius, xpad, 0.0, 0.0),
+            t0: ivec4(0, 0, 0, 0), t1: ivec4(0, 0, 0, 0),
+            slot: label_slot, len: 0
+        }
+    };
+}
+
+/// Universal labeled button pill using inline JIT bit-packed ASCII `(t0, t1)` from `pack.ent`.
+fn up_button_packed(r: Rect, clip: Vec4, radius: Float, xpad: Float, bg: Vec4, bd: Vec4, deco: Vec4, ink: Vec4, t0: IVec4, t1: IVec4, len: Int) -> UiPrim {
+    return UiPrim {
+        rect: vec4(r.lo.x - 1.5, r.lo.y - 1.5, r.hi.x + 1.5, r.hi.y + 1.5),
+        clip: clip,
+        body: UiPrimBody.Button {
+            r: vec4(r.lo.x, r.lo.y, r.hi.x, r.hi.y),
+            bg: bg, bd: bd, deco: deco, ink: ink,
+            p: vec4(radius, xpad, 0.0, 0.0),
+            t0: t0, t1: t1, slot: -1, len: len
+        }
+    };
+}
+
+/// Pill toggle switch primitive.
+fn up_toggle(r: Rect, clip: Vec4, on: Bool, bg_off: Vec4, accent: Vec4, thumb: Vec4) -> UiPrim {
+    return UiPrim {
+        rect: vec4(r.lo.x - 1.5, r.lo.y - 1.5, r.hi.x + 1.5, r.hi.y + 1.5),
+        clip: clip,
+        body: UiPrimBody.Toggle {
+            r: vec4(r.lo.x, r.lo.y, r.hi.x, r.hi.y),
+            bg: bg_off, accent: accent, thumb: thumb,
+            p: vec4(0.0, 0.0, 0.0, 0.0),
+            on: if on { 1 } else { 0 }
+        }
+    };
+}
+
+/// Checkbox primitive (`state`: 0=unchecked, 1=checked, 2=indeterminate).
+fn up_checkbox(r: Rect, clip: Vec4, state: Int, bg: Vec4, accent: Vec4, bd: Vec4) -> UiPrim {
+    return UiPrim {
+        rect: vec4(r.lo.x - 1.5, r.lo.y - 1.5, r.hi.x + 1.5, r.hi.y + 1.5),
+        clip: clip,
+        body: UiPrimBody.Checkbox {
+            r: vec4(r.lo.x, r.lo.y, r.hi.x, r.hi.y),
+            bg: bg, accent: accent, bd: bd,
+            p: vec4(0.0, 0.0, 0.0, 0.0),
+            state: state
+        }
+    };
+}
+
+/// Gradient progress / VU meter bar primitive (`frac in [0,1]`).
+fn up_progress(r: Rect, clip: Vec4, frac: Float, track: Vec4, fill_lo: Vec4, fill_hi: Vec4, bd: Vec4) -> UiPrim {
+    return UiPrim {
+        rect: vec4(r.lo.x - 1.5, r.lo.y - 1.5, r.hi.x + 1.5, r.hi.y + 1.5),
+        clip: clip,
+        body: UiPrimBody.Progress {
+            r: vec4(r.lo.x, r.lo.y, r.hi.x, r.hi.y),
+            track: track, fill_lo: fill_lo, fill_hi: fill_hi, bd: bd,
+            p: vec4(saturate(frac), 0.0, 0.0, 0.0)
+        }
+    };
+}
+
+/// 270-degree studio rotary dial knob primitive (`val in [0,1]`).
+fn up_knob(center: Vec2, radius: Float, clip: Vec4, val: Float, track: Vec4, accent: Vec4, knob_col: Vec4) -> UiPrim {
+    let pad = radius + 4.0;
+    return UiPrim {
+        rect: vec4(center.x - pad, center.y - pad, center.x + pad, center.y + pad),
+        clip: clip,
+        body: UiPrimBody.Knob {
+            center: vec4(center.x, center.y, radius, 0.0),
+            track: track, accent: accent, knob: knob_col,
+            p: vec4(saturate(val), 0.0, 0.0, 0.0)
         }
     };
 }

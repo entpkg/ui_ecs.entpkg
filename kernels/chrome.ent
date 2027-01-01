@@ -5,6 +5,44 @@
 //   - Hover-only head/tail-tapered chromatic gradient scrollbars (`ui_draw_scrollbar_v/h_right`)
 use "ui.entpkg";
 use "workspace.ent";
+use "icons.ent";
+
+/// Compact semantic color theme for `ui_ecs@1` standard controls & tile compositing.
+struct UiTheme {
+    bg: Vec3;
+    surface: Vec3;
+    border: Vec3;
+    accent: Vec3;
+    accent2: Vec3;
+    ink: Vec3;
+    muted: Vec3;
+}
+
+/// Pixel Composer–inspired minimalist obsidian charcoal + warm signature amber + mint theme.
+fn ui_theme_obsidian_amber() -> UiTheme {
+    return UiTheme {
+        bg: vec3(0.050, 0.054, 0.076),
+        surface: vec3(0.082, 0.088, 0.118),
+        border: vec3(0.22, 0.25, 0.34),
+        accent: vec3(1.00, 0.56, 0.22),
+        accent2: vec3(0.18, 0.90, 0.62),
+        ink: vec3(0.96, 0.98, 1.00),
+        muted: vec3(0.56, 0.62, 0.74)
+    };
+}
+
+/// Classic architectural midnight slate + electric violet + cyan theme.
+fn ui_theme_midnight_violet() -> UiTheme {
+    return UiTheme {
+        bg: vec3(0.035, 0.038, 0.060),
+        surface: vec3(0.075, 0.078, 0.118),
+        border: vec3(0.26, 0.28, 0.40),
+        accent: vec3(0.74, 0.45, 1.00),
+        accent2: vec3(0.28, 0.86, 0.98),
+        ink: vec3(0.96, 0.97, 1.00),
+        muted: vec3(0.58, 0.62, 0.76)
+    };
+}
 
 /// Sharp zero-radius minimalist container with directional 3-stop chromatic edge gradient
 /// and subtle internal edge-bleed sheen (pure architectural 90-degree edges).
@@ -298,4 +336,168 @@ fn ui_draw_scrollbar_h_right(
     let sigma = (if active { 3.8 } else { 2.2 }) * k;
     let glow_a = (if dragging { 0.36 } else if hovered { 0.24 } else { 0.12 }) * exp(-(d_bar * d_bar) / max(0.5, 2.0 * sigma * sigma)) * tip_fade;
     return over(rail, vec4(g_rgb, saturate(core_cov * core_a + glow_a)));
+}
+
+// ---------------------------------------------------------------- universal creative-tool SDF controls
+
+/// Animated pill toggle switch (`on`: false=left muted, true=right accent).
+fn ui_draw_toggle(r: Rect, on: Bool, bg_off: Vec4, accent: Vec4, thumb_col: Vec4, q: Vec2) -> Vec4 {
+    let h = max(r.hi.y - r.lo.y, 6.0);
+    let rad = h * 0.5;
+    let track_bg = if on { accent } else { bg_off };
+    let bd = if on { vec4(accent.rgb, 1.0) } else { vec4(0.26, 0.29, 0.38, 0.92) };
+    let track = over(fill(r, rad, track_bg, q), outline(r, rad, 1.0, bd, q));
+    let pad = max(2.2, h * 0.14);
+    let tr = max(rad - pad, 2.0);
+    let cx = if on { r.hi.x - rad } else { r.lo.x + rad };
+    let cy = rect_middle(r).y;
+    let knob = over(disc(vec2(cx, cy), tr, thumb_col, q), ring(vec2(cx, cy), tr, 0.8, vec4(0.0, 0.0, 0.0, 0.22), q));
+    return over(track, knob);
+}
+
+/// Crisp rounded checkbox (`state`: 0=unchecked, 1=checked w/ SDF check, 2=indeterminate minus).
+fn ui_draw_checkbox(r: Rect, state: Int, bg: Vec4, accent: Vec4, bd: Vec4, q: Vec2) -> Vec4 {
+    let active = state > 0;
+    let fcol = if active { accent } else { bg };
+    let ecol = if active { vec4(accent.rgb, 1.0) } else { bd };
+    let box_c = over(fill(r, 3.5, fcol, q), outline(r, 3.5, 1.1, ecol, q));
+    if !active { return box_c; }
+    let c = rect_middle(r);
+    let half = max(min(r.hi.x - r.lo.x, r.hi.y - r.lo.y) * 0.44, 3.0);
+    let ip = (q - c) / half;
+    let glyph = if state == 2 { 15 } else { 16 };
+    let ia = if abs(ip.x) <= 1.0 && abs(ip.y) <= 1.0 { ui_icon_alpha(glyph, ip) } else { 0.0 };
+    return over(box_c, vec4(0.98, 0.99, 1.0, ia));
+}
+
+/// Smooth horizontal gradient progress / VU bar (`frac in [0,1]`).
+fn ui_draw_progress(r: Rect, frac: Float, track_col: Vec4, fill_lo: Vec4, fill_hi: Vec4, bd: Vec4, q: Vec2) -> Vec4 {
+    let h = max(r.hi.y - r.lo.y, 4.0);
+    let rad = min(h * 0.5, 4.5);
+    let tr = fill(r, rad, track_col, q);
+    let f = saturate(frac);
+    let fill_l = if f > 0.005 {
+        let fr = Rect { lo: r.lo, hi: vec2(mix(r.lo.x, r.hi.x, f), r.hi.y) };
+        let u = saturate((q.x - r.lo.x) / max(r.hi.x - r.lo.x, 1.0));
+        fill(fr, rad, mix(fill_lo, fill_hi, u), q)
+    } else {
+        clear()
+    };
+    return over(over(tr, fill_l), outline(r, rad, 1.0, bd, q));
+}
+
+/// 270-degree studio rotary dial knob (`val in [0,1]`, sweeps from 135 deg bottom-left clockwise to 45 deg bottom-right).
+fn ui_draw_knob(c: Vec2, rad: Float, val: Float, track_col: Vec4, accent: Vec4, knob_col: Vec4, q: Vec2) -> Vec4 {
+    let d = q - c;
+    let dist = length(d);
+    if dist > rad + 4.0 { return clear(); }
+    let arc_r = rad * 0.86;
+    let arc_w = max(rad * 0.13, 1.8);
+    // Measure angle clockwise from 135 deg (bottom-left): range [0..270 deg] -> [0..4.712389 rad]
+    let raw = atan2(d.y, d.x);
+    let shifted = raw - 2.3561945;
+    let cw = if shifted < 0.0 { shifted + 6.2831853 } else { shifted };
+    let sweep = 4.712389;
+    let on_arc = cw <= sweep;
+    let arc_cov = if on_arc { cover(abs(dist - arc_r) - arc_w * 0.5) } else { 0.0 };
+    let val_ang = saturate(val) * sweep;
+    let arc_col = if cw <= val_ang { accent } else { track_col };
+    let arc_l = vec4(arc_col.rgb, arc_col.a * arc_cov);
+
+    let body_r = rad * 0.64;
+    let body = over(disc(c, body_r, knob_col, q), ring(c, body_r, 1.0, vec4(0.28, 0.32, 0.42, 0.92), q));
+    let ptr_a = 2.3561945 + val_ang;
+    let dir = vec2(cos(ptr_a), sin(ptr_a));
+    let needle = segment(c + dir * (body_r * 0.28), c + dir * (body_r * 0.88), max(1.6, rad * 0.09), accent, q);
+    return over(over(arc_l, body), needle);
+}
+
+/// Studio HSV Color Wheel: analytical Hue ring + inscribed Saturation/Value square with dual-contrast cursors!
+fn ui_draw_color_wheel(r: Rect, hsv: Vec3, active: Bool, q: Vec2) -> Vec4 {
+    let g = ui_color_wheel_geom(r);
+    let c = g.xy;
+    let rout = g.z;
+    let rin = g.w;
+    let sq_h = rin * 0.66;
+    let d = q - c;
+    let dist = length(d);
+
+    // 1. Hue Ring
+    let ring_mid = (rout + rin) * 0.5;
+    let ring_hw = (rout - rin) * 0.5;
+    let ring_a = cover(abs(dist - ring_mid) - ring_hw);
+    let ring_l = if ring_a > 0.001 {
+        let h_px = fract(atan2(d.y, d.x) / 6.2831853);
+        vec4(ui_hsv_to_rgb(vec3(h_px, 1.0, 1.0)), ring_a)
+    } else {
+        clear()
+    };
+
+    // 2. Inscribed SV Square
+    let sq_r = Rect { lo: c - vec2(sq_h, sq_h), hi: c + vec2(sq_h, sq_h) };
+    let sq_l = if contains(sq_r, q) {
+        let s_px = saturate((d.x + sq_h) / max(sq_h * 2.0, 1.0));
+        let v_px = saturate(1.0 - (d.y + sq_h) / max(sq_h * 2.0, 1.0));
+        vec4(ui_hsv_to_rgb(vec3(hsv.x, s_px, v_px)), 1.0)
+    } else {
+        clear()
+    };
+    let sq_bd = outline(sq_r, 1.0, 1.0, vec4(0.18, 0.20, 0.28, 0.9), q);
+
+    // 3. Hue & SV Handle Rings (white outer + dark inner for crisp visibility on any color!)
+    let hang = hsv.x * 6.2831853;
+    let h_pt = c + vec2(cos(hang), sin(hang)) * ring_mid;
+    let hr = if active { ring_hw * 0.85 } else { ring_hw * 0.72 };
+    let h_cur = over(ring(h_pt, hr, 1.8, vec4(1.0, 1.0, 1.0, 0.98), q), ring(h_pt, max(hr - 1.5, 1.0), 1.0, vec4(0.05, 0.06, 0.08, 0.9), q));
+
+    let sv_pt = vec2(c.x + (saturate(hsv.y) * 2.0 - 1.0) * sq_h, c.y + ((1.0 - saturate(hsv.z)) * 2.0 - 1.0) * sq_h);
+    let sv_r = if active { 5.2 } else { 4.4 };
+    let sv_cur = over(
+        over(disc(sv_pt, sv_r - 1.2, vec4(ui_hsv_to_rgb(hsv), 1.0), q), ring(sv_pt, sv_r, 1.8, vec4(1.0, 1.0, 1.0, 0.98), q)),
+        ring(sv_pt, sv_r + 1.2, 1.0, vec4(0.05, 0.06, 0.08, 0.85), q)
+    );
+
+    return over(over(ring_l, over(sq_l, sq_bd)), over(h_cur, sv_cur));
+}
+
+/// Compact 3-channel (RGB) or 4-channel (RGBA) gradient color slider stack inside `r`.
+fn ui_draw_color_sliders(r: Rect, rgba: Vec4, is_rgba: Bool, q: Vec2) -> Vec4 {
+    if !near_rect(r, q, 3.0) { return clear(); }
+    let rows = if is_rgba { 4 } else { 3 };
+    let gap = 5.0;
+    let rh = max((r.hi.y - r.lo.y - gap * float(rows - 1)) / float(rows), 8.0);
+    return loop 4 with acc = clear() {
+        let i = index();
+        if i >= rows {
+            acc
+        } else {
+            let y0 = r.lo.y + float(i) * (rh + gap);
+            let br = Rect { lo: vec2(r.lo.x, y0), hi: vec2(r.hi.x, y0 + rh) };
+            if !near_rect(br, q, 3.0) {
+                acc
+            } else {
+                let u = saturate((q.x - br.lo.x) / max(br.hi.x - br.lo.x, 1.0));
+                let c_lo = match i {
+                    0 => vec3(0.0, rgba.g, rgba.b),
+                    1 => vec3(rgba.r, 0.0, rgba.b),
+                    2 => vec3(rgba.r, rgba.g, 0.0),
+                    _ => vec3(0.12, 0.13, 0.18)
+                };
+                let c_hi = match i {
+                    0 => vec3(1.0, rgba.g, rgba.b),
+                    1 => vec3(rgba.r, 1.0, rgba.b),
+                    2 => vec3(rgba.r, rgba.g, 1.0),
+                    _ => rgba.rgb
+                };
+                let val = match i { 0 => rgba.r, 1 => rgba.g, 2 => rgba.b, _ => rgba.a };
+                let bar = over(
+                    fill(br, 3.0, vec4(mix(c_lo, c_hi, u), 1.0), q),
+                    outline(br, 3.0, 1.0, vec4(0.22, 0.25, 0.34, 0.9), q)
+                );
+                let kx = mix(br.lo.x + 3.0, br.hi.x - 3.0, saturate(val));
+                let kn = over(disc(vec2(kx, rect_middle(br).y), rh * 0.45, vec4(1.0, 1.0, 1.0, 0.98), q), ring(vec2(kx, rect_middle(br).y), rh * 0.45, 1.0, vec4(0.08, 0.09, 0.12, 0.9), q));
+                over(acc, over(bar, kn))
+            }
+        }
+    };
 }

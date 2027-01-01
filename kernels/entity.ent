@@ -158,3 +158,33 @@ fn uc_find_rect(cards: Rows<UiCard>, start: Int, len: Int, target_idx: Int, fall
     };
     return if found >= 0 { uc_v2r(at(cards, found).rect) } else { fallback };
 }
+
+// ---------------------------------------------------------------- responsive layout & popup geometry helpers
+
+/// Computes cell `idx` inside a responsive `cols`-column grid within `body`.
+fn ui_grid_cell(body: Rect, idx: Int, cols: Int, row_h: Float, pad: Float, gap: Float) -> Rect {
+    let c = max(cols, 1);
+    let bw = max((body.hi.x - body.lo.x) - pad * 2.0, 24.0);
+    let cw = (bw - gap * float(c - 1)) / float(c);
+    let col = idx % c;
+    let row = idx / c;
+    let x0 = body.lo.x + pad + float(col) * (cw + gap);
+    let y0 = body.lo.y + pad + float(row) * (row_h + gap);
+    return Rect { lo: vec2(x0, y0), hi: vec2(x0 + cw, y0 + row_h) };
+}
+
+/// Computes slot `idx` of `count` equal-width horizontal items within `row`.
+fn ui_row_slot(row: Rect, idx: Int, count: Int, gap: Float) -> Rect {
+    let n = max(count, 1);
+    let w = max(row.hi.x - row.lo.x, 12.0);
+    let sw = (w - gap * float(n - 1)) / float(n);
+    let x0 = row.lo.x + float(idx) * (sw + gap);
+    return Rect { lo: vec2(x0, row.lo.y), hi: vec2(x0 + sw, row.hi.y) };
+}
+
+/// Places a floating popup/tooltip/menu of `sz` near `anchor`, automatically clamped inside `[margin, win - margin]`.
+fn ui_popup_rect(anchor: Vec2, sz: Vec2, win: Vec2, margin: Float) -> Rect {
+    let x0 = clamp(anchor.x, margin, max(margin, win.x - sz.x - margin));
+    let y0 = clamp(anchor.y, margin, max(margin, win.y - sz.y - margin));
+    return Rect { lo: vec2(x0, y0), hi: vec2(x0 + sz.x, y0 + sz.y) };
+}

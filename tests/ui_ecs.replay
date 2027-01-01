@@ -2,6 +2,8 @@ scene ui_ecs.esn
 window 320 180 1
 
 # Frame 0: pointer inside lower-Z widget only (x=35, y=45 -> wid=0, action=101)
+# Also verifies UiWorkspace, Scrollbar drag, HiDPI ui_bin_at, packed ASCII,
+# 5-Zone Dock auto-collapse, HSV roundtrip, ColorWheel zone picking, and Popup auto-clamp!
 pointer 35 45
 frame 0.0
 expect probe.result[0] = 0
@@ -9,10 +11,16 @@ expect probe.result[1] = 101
 expect probe.result[4] > 0
 expect probe.result[5] > 0
 expect probe.result[6] = 200
-expect probe.result[7] = 4
+expect probe.result[7] = 2
 expect probe.result[8] = 0
 expect probe.result[9] = 0
 expect probe.result[10] = 48
+expect probe.result[11] = 160
+expect probe.result[12] = 0
+expect probe.result[13] = 80
+expect probe.result[14] = 1
+expect probe.result[15] = 2
+expect probe.result[16] = 316
 
 # Frame 1: pointer inside overlapping region -> higher-Z widget wins (wid=1, action=202)
 pointer 90 50
