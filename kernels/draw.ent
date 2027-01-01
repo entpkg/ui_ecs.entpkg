@@ -1,5 +1,5 @@
 // Reusable Data-Driven GPU Tile UI Primitive Pipeline (`ui_ecs@1`):
-//   - `UiPrim` + `UiPrimBody`: 20-variant payloaded enum ADT (19 universal UI primitives + 1 `Custom` extension slot)
+//   - `UiPrim` + `UiPrimBody`: 19-variant payloaded enum ADT (18 universal UI primitives + 1 `Custom` extension slot)
 //   - `UiTileBin`: 32x32 pixel screen-space tile bin holding up to 24 overlapping primitive indices
 //   - `ui_ecs.prim_merge4@1` / `ui_ecs.prim_merge2@1`: lightweight GPU combiners merging `domain = 64` JIT emitters
 //   - `ui_ecs.tile_bin@1`: ~13 KiB WGSL GPU tile binner using `Op::Part` single-field AABB fast-skip
@@ -12,6 +12,10 @@ use "ui.entpkg";
 use "workspace.ent";
 use "chrome.ent";
 use "pack.ent";
+
+/// Default monospace glyph advance-to-height aspect ratio used by `up_text_packed`/`up_text_slot`.
+/// Callers using custom fonts can supply an explicit aspect ratio via `up_text_packed_adv`/`up_text_slot_adv`.
+fn ui_default_mono_aspect() -> Float { return 0.54; }
 
 /// Payloaded enum ADT for universal 2D GPU UI draw commands:
 /// Lowered by `.ent` to a flat tagged struct `{ $tag: Int, ... }` with exact-type slot reuse
@@ -31,7 +35,6 @@ type UiPrimBody = enum {
     IconBtn { r: Vec4; ink: Vec4; bg: Vec4; bd: Vec4; p: Vec4; strip: IVec4; slot: Int; badge: Int; },
     TabItem { r: Vec4; ink: Vec4; bg: Vec4; accent: Vec4; p: Vec4; glyph: Int; active: Int; },
     TextInline { col: Vec4; p: Vec4; t0: IVec4; t1: IVec4; slot: Int; len: Int; },
-    Preview { bd: Vec4; out_kind: Int; thumb_slot: Int; },
     Sash { span: Vec4; p: Vec4; state: Int; flags: Int; },
     Scrollbar { track: Vec4; p: Vec4; state: Int; horiz: Int; },
     ColorSwatch { rgba: Vec4; bd: Vec4; p: Vec4; is_rgba: Int; },
@@ -171,14 +174,6 @@ fn up_tab(r: Rect, clip: Vec4, k: Float, glyph_kind: Int, active: Bool, ink: Vec
             p: vec4(k, 0.0, 0.0, 0.0),
             glyph: glyph_kind, active: if active { 1 } else { 0 }
         }
-    };
-}
-
-fn up_preview(r: Rect, clip: Vec4, out_kind: Int, thumb_slot: Int, bd_col: Vec4) -> UiPrim {
-    return UiPrim {
-        rect: vec4(r.lo.x, r.lo.y, r.hi.x, r.hi.y),
-        clip: clip,
-        body: UiPrimBody.Preview { bd: bd_col, out_kind: out_kind, thumb_slot: thumb_slot }
     };
 }
 
@@ -330,26 +325,36 @@ fn up_chevron(c: Vec2, rad: Float, thick: Float, dir: Int, clip: Vec4, col: Vec4
     };
 }
 
-fn up_text_packed(org: Vec2, char_h: Float, len: Int, t0: IVec4, t1: IVec4, clip: Vec4, col: Vec4) -> UiPrim {
+fn up_text_packed_adv(org: Vec2, char_h: Float, aspect: Float, len: Int, t0: IVec4, t1: IVec4, clip: Vec4, col: Vec4) -> UiPrim {
     if len <= 0 { return up_empty(); }
-    let adv = char_h * 0.54;
+    let a = if aspect > 0.0 { aspect } else { ui_default_mono_aspect() };
+    let adv = char_h * a;
     let w = float(len) * adv;
     return UiPrim {
         rect: vec4(org.x - 1.0, org.y - 1.0, org.x + w + 1.0, org.y + char_h + 1.0),
         clip: clip,
-        body: UiPrimBody.TextInline { col: col, p: vec4(org.x, org.y, char_h, 0.0), t0: t0, t1: t1, slot: -1, len: len }
+        body: UiPrimBody.TextInline { col: col, p: vec4(org.x, org.y, char_h, a), t0: t0, t1: t1, slot: -1, len: len }
+    };
+}
+
+fn up_text_packed(org: Vec2, char_h: Float, len: Int, t0: IVec4, t1: IVec4, clip: Vec4, col: Vec4) -> UiPrim {
+    return up_text_packed_adv(org, char_h, ui_default_mono_aspect(), len, t0, t1, clip, col);
+}
+
+fn up_text_slot_adv(org: Vec2, char_h: Float, aspect: Float, slot: Int, len: Int, clip: Vec4, col: Vec4) -> UiPrim {
+    if len <= 0 { return up_empty(); }
+    let a = if aspect > 0.0 { aspect } else { ui_default_mono_aspect() };
+    let adv = char_h * a;
+    let w = float(len) * adv;
+    return UiPrim {
+        rect: vec4(org.x - 1.0, org.y - 1.0, org.x + w + 1.0, org.y + char_h + 1.0),
+        clip: clip,
+        body: UiPrimBody.TextInline { col: col, p: vec4(org.x, org.y, char_h, a), t0: ivec4(0, 0, 0, 0), t1: ivec4(0, 0, 0, 0), slot: slot, len: len }
     };
 }
 
 fn up_text_slot(org: Vec2, char_h: Float, slot: Int, len: Int, clip: Vec4, col: Vec4) -> UiPrim {
-    if len <= 0 { return up_empty(); }
-    let adv = char_h * 0.54;
-    let w = float(len) * adv;
-    return UiPrim {
-        rect: vec4(org.x - 1.0, org.y - 1.0, org.x + w + 1.0, org.y + char_h + 1.0),
-        clip: clip,
-        body: UiPrimBody.TextInline { col: col, p: vec4(org.x, org.y, char_h, 0.0), t0: ivec4(0, 0, 0, 0), t1: ivec4(0, 0, 0, 0), slot: slot, len: len }
-    };
+    return up_text_slot_adv(org, char_h, ui_default_mono_aspect(), slot, len, clip, col);
 }
 
 fn up_color_swatch(sw: Rect, clip: Vec4, rgba: Vec4, bd: Vec4, k: Float, is_rgba: Bool) -> UiPrim {
