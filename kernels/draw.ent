@@ -4,7 +4,7 @@
 //   - `ui_ecs.prim_merge4@1` / `ui_ecs.prim_merge2@1`: lightweight GPU combiners merging `domain = 64` JIT emitters
 //   - `ui_ecs.tile_bin@1`: ~13 KiB WGSL GPU tile binner using `Op::Part` single-field AABB fast-skip
 //
-// Any Entelechy application or self-hosted shell can emit `Rows<UiPrim>` on JIT (`0 ms` GPU compile),
+// Any Entelechy application, editor, or tool can emit `Rows<UiPrim>` on JIT (`0 ms` GPU compile),
 // attach app-specific widgets through `UiPrimBody.Custom` with zero extra struct words, and composite
 // its entire UI in a single compact GPU tile pass.
 use "text.entpkg";

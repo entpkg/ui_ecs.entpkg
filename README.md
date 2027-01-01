@@ -1,6 +1,6 @@
 # ui_ecs.entpkg
 
-Reusable data-driven GPU/JIT UI-ECS primitives for Entelechy shells, node editors, tools, and interactive applications — built purely on [`ui.entpkg`](https://github.com/Fynn-3D/entelechy/tree/main/packages/ui.entpkg).
+Reusable data-driven GPU/JIT UI-ECS primitives for Entelechy node editors, tools, HUDs, and interactive applications — built purely on [`ui.entpkg`](https://github.com/Fynn-3D/entelechy/tree/main/packages/ui.entpkg).
 
 ## Installation
 
