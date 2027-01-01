@@ -31,9 +31,9 @@ Depends only on Entelechy's built-in `ui.entpkg` and `text.entpkg` atom packages
 - **`UiCard`** (`Rows<UiCard>`): Sliding-window dynamic list/card/port/menu entity table with optional secondary hitbox (`aux_rect`) and precomputed scrollable height (`total_h`), plus `uc_pick_slice`, `uc_hit_slice`, `uc_find_rect`, and `uc_empty_card`.
 - **Responsive Layout Helpers**: `ui_grid_cell`, `ui_row_slot`, and edge-clamping `ui_popup_rect`.
 
-### Declarative Workspace & 5-Zone Multi-Tab IDE Docking (`kernels/workspace.ent`, `kernels/dock5.ent`)
+### Declarative Workspace & 11-Node BSP Directional IDE Docking (`kernels/workspace.ent`, `kernels/dock_tree.ent`)
 - **`UiDockSpec` -> `UiWorkspace`** (`ui_solve_workspace`): Single-pass 4-edge docked drawer + adaptive horizontal/vertical 2-pane split solver + unified scrollbar geometry/drag solvers (`ui_scrollbar_thumb_*`, `ui_scrollbar_drag_*`).
-- **`UiDock5Spec` -> `UiDock5`** (`ui_solve_dock5`): Full 5-zone (`LEFT`, `CENTER`, `RIGHT_TOP`, `RIGHT_BOT`, `BOTTOM`) multi-tab auto-collapsing IDE docking solver with 4 live splitters, per-pane Maximize/Restore, edge-reopen drag targeting (`ui_d5_pick_drop`, `ui_d5_drop_rect`), and atomic re-docking (`ui_d5_redock_pz`, `ui_d5_redock_za`).
+- **11-Node BSP Directional Dock Tree (`kernels/dock_tree.ent`)**: Zero-allocation arbitrary nested Binary Split Tree (`Rows<UiDockNode>`, `domain = 11`, iterative `ui_ecs.dock_solve@1` via `times = 6; carry prev <- result;`) supporting 5-way directional splits (`0=CENTER/Tab`, `1=LEFT`, `2=RIGHT`, `3=TOP`, `4=BOTTOM`), 4 outer window edge splits, glowing 5-way visual Docking Compass geometry (`ui_dt_compass_btn`), live draggable splitters on every split node (`ui_dt_splitter_rect`), and atomic empty-leaf auto-collapse (`ui_dt_step_redock`).
 
 ### Analytical SDF Icons & HSV Color Math (`kernels/icons.ent`)
 - **28 Resolution-Independent SDF Micro-Icons** (`ui_icon_alpha`): Pen, Eraser, Line, Rect, Circle, Bucket, Picker, Symmetry, Play, Pause, Stop, Maximize, Restore, Close, Plus, Minus, Check, Search, Menu, Eye, Lock, Trash, Copy, Undo, Redo, Grid, Gear, Layers.
@@ -43,7 +43,7 @@ Depends only on Entelechy's built-in `ui.entpkg` and `text.entpkg` atom packages
 - **`UiPrim` + `UiPrimBody`** (24-variant payloaded `enum` ADT with zero extra struct words): `Rect`, `RectFeathered`, `Slider`, `Sharp`, `Disc`, `RingDisc`, `Segment`, `Chevron`, `IconGlyph`, `IconBtn`, `TabItem`, `TextInline`, `Sash`, `Scrollbar`, `ColorSwatch`, `ColorWheel`, `ColorSliders`, `Button`, `Toggle`, `Checkbox`, `Progress`, `Knob`, plus `Custom` app-extension slot.
 - **Pure-JIT Packers & Text Ink (`kernels/pack.ent`)**: 32-char ASCII, int, float, and `#RRGGBB` hex bit-packers (`up_pack_*`) plus unified `ui_packed_ink` and `ui_text_ink`.
 - **HiDPI-Safe Tile Binning (`kernels/draw.ent`)**: `ui_ecs.prim_merge4@1`, `ui_ecs.prim_merge2@1`, `ui_ecs.tile_bin@1` (up to 512 prims / 24 per 32x32 tile via `Op::Part`), and Retina-safe `ui_bin_coord` / `ui_bin_at`.
-- **Themes & Standard Evaluator (`kernels/chrome.ent`, `kernels/eval.ent`)**: `UiTheme` (`ui_theme_obsidian_amber`, `ui_theme_midnight_violet`), SDF control renderers (`ui_draw_toggle`, `ui_draw_checkbox`, `ui_draw_progress`, `ui_draw_knob`, `ui_draw_color_wheel`, `ui_draw_color_sliders`, `ui_draw_feathered_sash`, `ui_draw_scrollbar_*`), reusable `ui_eval_prim_std(...)`, and ready-to-wire `kernel ui_ecs.composite@1`.
+- **Pixel-Perfect UI, 4 Studio Themes & Standard Evaluator (`kernels/chrome.ent`, `kernels/eval.ent`)**: `UiTheme` with 4 built-in themes (`ui_theme_soul_violet`, `ui_theme_minimal_black`, `ui_theme_blender27`, `ui_theme_obsidian_amber`, `ui_theme_by_id`) + dual smooth / pixel-art mode (`pixel_ui`: crisp 1px notched corners, top/bottom pixel bevels, binary-snapped SDF icons, 1px pixel-font shadow), SDF control renderers, reusable `ui_eval_prim_std(...)`, and ready-to-wire `kernel ui_ecs.composite@1`.
 
 ## Performance Rule
 

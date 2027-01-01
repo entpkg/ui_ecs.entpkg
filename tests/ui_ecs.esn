@@ -151,6 +151,8 @@ kernel test.probe@1 {
     input cards: Rows<UiCard>;
     input prims: Rows<UiPrim>;
     input bins: Grid<UiTileBin>;
+    input dt_solved: Rows<UiDockNode>;
+    input dt_after: Rows<UiDockNode>;
     output result: Rows<Int>;
     compute {
         let win = max(window(), vec2(320.0, 180.0));
@@ -171,14 +173,9 @@ kernel test.probe@1 {
         let b_empty = ui_bin_at(bins, vec2(210.0, 108.0));
         let p_txt = at(prims, 1);
 
-        // Verify 5-Zone Multi-Tab Dock Solver + Auto-Collapse + Re-Dock!
-        let d5_spec = UiDock5Spec {
-            topbar_h: 36.0, left_w: 160.0, right_w: 300.0, right_split: 0.5, bottom_h: 72.0,
-            maximized_zone: -1, panel_zone: [0, 1, 2, 3, 3, 4], zone_active: [0, 1, 2, 3, 5]
-        };
-        let d5 = ui_solve_dock5(vec2(1280.0, 720.0), d5_spec);
-        let pz_after = ui_d5_redock_pz(d5_spec.panel_zone, 0, 3);
-        let d5_collapsed = ui_solve_dock5(vec2(1280.0, 720.0), UiDock5Spec { ..d5_spec, panel_zone: pz_after });
+        // Verify 4 built-in studio themes (`0=SOUL`, `1=MINIMAL`, `2=BLEN27`, `3=AMBER`)
+        let t_blen = ui_theme_by_id(2);
+        let t_soul = ui_theme_by_id(0);
 
         // Verify HSV <-> RGB roundtrip & ColorWheel picking (Hue ring = zone 1, SV square = zone 2)
         let rgb_rt = ui_hsv_to_rgb(ui_rgb_to_hsv(vec3(0.20, 0.80, 0.60)));
@@ -188,6 +185,12 @@ kernel test.probe@1 {
 
         // Verify popup auto-clamping inside window bounds
         let pop = ui_popup_rect(vec2(300.0, 160.0), vec2(80.0, 40.0), vec2(320.0, 180.0), 4.0);
+
+        // Verify 11-Node BSP Directional Dock Tree (`dock_tree.ent`, solved at min workspace 760x480 -> leaf 2 = x 380..760, y 36..480):
+        let dt_full = Rect { lo: vec2(0.0, 36.0), hi: vec2(760.0, 480.0) };
+        let dt_pick_l = ui_dt_pick_drop(dt_solved, dt_full, vec2(400.0, 260.0), 26.0);
+        let dt_pick_t = ui_dt_pick_drop(dt_solved, dt_full, vec2(570.0, 90.0), 26.0);
+        let dt_pick_c = ui_dt_pick_drop(dt_solved, dt_full, vec2(570.0, 260.0), 26.0);
 
         let i = element();
         return match i {
@@ -205,13 +208,41 @@ kernel test.probe@1 {
                 UiPrimBody.TextInline { t0, t1 } => up_unpack_char(t0, t1, 2),
                 _ => -1
             },
-            11 => int(round(rect_size(d5.z0).x)),
-            12 => if d5_collapsed.has0 { 1 } else { 0 },
+            11 => int(round(t_blen.accent.r * 100.0)),
+            12 => int(round(t_soul.pixel_ui)),
             13 => int(round(rgb_rt.g * 100.0)),
             14 => int(round(pick_hue.w)),
             15 => int(round(pick_sv.w)),
-            _ => int(round(pop.hi.x))
+            16 => int(round(pop.hi.x)),
+            17 => dt_pick_l.y,
+            18 => dt_pick_t.y,
+            19 => dt_pick_c.y,
+            20 => int(round(at(dt_after, 3).rect.z - at(dt_after, 3).rect.x)),
+            _ => at(dt_after, 4).kind
         };
+    }
+}
+
+kernel test.dt_init@1 {
+    requires { field.write; }
+    output result: Rows<UiDockNode>;
+    compute {
+        return match element() {
+            0 => ui_dt_split(2, -1, 1, 2, 0.5),
+            1 => ui_dt_leaf(0, 0),
+            2 => ui_dt_leaf(0, 1),
+            _ => ui_dt_empty_node()
+        };
+    }
+}
+
+kernel test.dt_split@1 {
+    requires { field.read; field.write; }
+    input tree: Rows<UiDockNode>;
+    output result: Rows<UiDockNode>;
+    compute {
+        // Tear panel 2 out of tabbed leaf 2 ([1, 2, 2, -1, -1, -1]) and split LEFT of leaf 2!
+        return ui_dt_step_redock(element(), tree, [1, 2, 2, -1, -1, -1], 2, 2, 1);
     }
 }
 
@@ -220,6 +251,10 @@ node widgets: test.emit_widgets@1 { domain = 8; }
 node cards: test.emit_cards@1 { domain = 8; }
 node prims: test.emit_prims@1 { domain = 32; }
 node bins: ui_ecs.tile_bin@1 { prims <- prims.result; domain = max(vec2(1, 1), ceil(window() / 32)); }
-node probe: test.probe@1 { widgets <- widgets.result; cards <- cards.result; prims <- prims.result; bins <- bins.result; domain = 17; }
+node dt_raw: test.dt_init@1 { domain = 11; }
+node dt_solved: ui_ecs.dock_solve@1 { times = 6; carry prev <- result; prev <- dt_raw.result; domain = 11; }
+node dt_mut: test.dt_split@1 { tree <- dt_solved.result; domain = 11; }
+node dt_after: ui_ecs.dock_solve@1 { times = 6; carry prev <- result; prev <- dt_mut.result; domain = 11; }
+node probe: test.probe@1 { widgets <- widgets.result; cards <- cards.result; prims <- prims.result; bins <- bins.result; dt_solved <- dt_solved.result; dt_after <- dt_after.result; domain = 22; }
 node view: ui_ecs.composite@1 { prims <- prims.result; bins <- bins.result; font <- font_z.result; words <- words; domain = window(); }
 output result <- view.result;

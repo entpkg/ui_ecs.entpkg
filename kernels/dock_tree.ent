@@ -1,0 +1,437 @@
+// True 11-Node Binary Split Tree (BSP) Directional IDE Docking Engine (`ui_ecs@1`):
+// Supports up to 6 freely movable/tabbed panels with arbitrary nested Left/Right/Top/Bottom splits,
+// Center Tab-Stacking, 4 Outer Window Edge Splits, Automatic Empty-Leaf Collapse, Live Draggable
+// Splitters on EVERY split node, and a 5-Way Visual Docking Compass (`[▲] [◀ ▣ ▶] [▼]`).
+//
+// Zero recursion, zero heap allocation:
+// - `Rows<UiDockNode>` (`domain = 11`, JIT-resident) stores the entire BSP tree (6 leaves + 5 splits).
+// - Iterative top-down rect solve (`ui_ecs.dock_solve@1`, `times = 6; carry prev <- result;`) computes
+//   all 11 screen rects in O(1) per node.
+// - Drop directions: `0=CENTER(Tab)`, `1=LEFT`, `2=RIGHT`, `3=TOP`, `4=BOTTOM`.
+use "ui.entpkg";
+use "entity.ent";
+
+struct UiDockNode {
+    kind: Int;      // 0=free, 1=leaf, 2=hsplit(L|R), 3=vsplit(T/B)
+    parent: Int;    // -1=root, 0..10=parent split node
+    a: Int;         // split: left/top child; leaf: active panel id (0..5)
+    b: Int;         // split: right/bottom child; leaf: -1
+    ratio: Float;   // split fraction [0.10..0.90]
+    rect: Vec4;     // solved screen rect (lo.x, lo.y, hi.x, hi.y)
+}
+
+fn ui_dt_empty_node() -> UiDockNode {
+    return UiDockNode {
+        kind: 0, parent: -1, a: -1, b: -1, ratio: 0.5,
+        rect: vec4(0.0, 0.0, 0.0, 0.0)
+    };
+}
+
+fn ui_dt_leaf(parent: Int, active_panel: Int) -> UiDockNode {
+    return UiDockNode {
+        kind: 1, parent: parent, a: active_panel, b: -1, ratio: 0.5,
+        rect: vec4(0.0, 0.0, 0.0, 0.0)
+    };
+}
+
+fn ui_dt_split(kind: Int, parent: Int, a: Int, b: Int, ratio: Float) -> UiDockNode {
+    return UiDockNode {
+        kind: kind, parent: parent, a: a, b: b, ratio: ratio,
+        rect: vec4(0.0, 0.0, 0.0, 0.0)
+    };
+}
+
+fn ui_dt_rect_valid(r: Vec4) -> Bool {
+    return (r.z - r.x) > 4.0 && (r.w - r.y) > 4.0;
+}
+
+fn ui_dt_empty_rect() -> Rect { return Rect { lo: vec2(0.0, 0.0), hi: vec2(0.0, 0.0) }; }
+fn ui_dt_rect_ok(r: Rect) -> Bool { return (r.hi.x - r.lo.x) > 4.0 && (r.hi.y - r.lo.y) > 4.0; }
+fn ui_dt_zone_tab_bar(zr: Rect, hdr_h: Float) -> Rect { return Rect { lo: zr.lo, hi: vec2(zr.hi.x, min(zr.hi.y, zr.lo.y + hdr_h)) }; }
+fn ui_dt_zone_body(zr: Rect, hdr_h: Float) -> Rect { return Rect { lo: vec2(zr.lo.x, min(zr.hi.y, zr.lo.y + hdr_h)), hi: zr.hi }; }
+
+fn ui_dt_zone_max_btn(zr: Rect, hdr_h: Float) -> Rect {
+    let side = min(18.0, max(12.0, hdr_h - 8.0));
+    let pad = (hdr_h - side) * 0.5;
+    return Rect { lo: vec2(zr.hi.x - side - 4.0, zr.lo.y + pad), hi: vec2(zr.hi.x - 4.0, zr.lo.y + pad + side) };
+}
+
+fn ui_dt_tab_rect(zr: Rect, slot_idx: Int, count: Int, hdr_h: Float) -> Rect {
+    let avail = max((zr.hi.x - zr.lo.x) - 30.0, 56.0);
+    let n = max(count, 1);
+    let tw = min(98.0, (avail - float(n - 1) * 2.0) / float(n));
+    let x0 = zr.lo.x + 4.0 + float(slot_idx) * (tw + 2.0);
+    return Rect { lo: vec2(x0, zr.lo.y + 3.0), hi: vec2(x0 + tw, zr.lo.y + hdr_h - 1.0) };
+}
+
+fn ui_dt_set_i6(a: [Int; 6], idx: Int, val: Int) -> [Int; 6] {
+    return [
+        if idx == 0 { val } else { a[0] },
+        if idx == 1 { val } else { a[1] },
+        if idx == 2 { val } else { a[2] },
+        if idx == 3 { val } else { a[3] },
+        if idx == 4 { val } else { a[4] },
+        if idx == 5 { val } else { a[5] }
+    ];
+}
+
+fn ui_dt_leaf_count(pl: [Int; 6], leaf: Int) -> Int {
+    return (if pl[0] == leaf { 1 } else { 0 })
+        + (if pl[1] == leaf { 1 } else { 0 })
+        + (if pl[2] == leaf { 1 } else { 0 })
+        + (if pl[3] == leaf { 1 } else { 0 })
+        + (if pl[4] == leaf { 1 } else { 0 })
+        + (if pl[5] == leaf { 1 } else { 0 });
+}
+
+fn ui_dt_leaf_first_skip(pl: [Int; 6], leaf: Int, skip: Int) -> Int {
+    if skip != 0 && pl[0] == leaf { return 0; }
+    if skip != 1 && pl[1] == leaf { return 1; }
+    if skip != 2 && pl[2] == leaf { return 2; }
+    if skip != 3 && pl[3] == leaf { return 3; }
+    if skip != 4 && pl[4] == leaf { return 4; }
+    if skip != 5 && pl[5] == leaf { return 5; }
+    return -1;
+}
+
+fn ui_dt_tab_slot(pl: [Int; 6], panel: Int, leaf: Int) -> Int {
+    return (if panel > 0 && pl[0] == leaf { 1 } else { 0 })
+        + (if panel > 1 && pl[1] == leaf { 1 } else { 0 })
+        + (if panel > 2 && pl[2] == leaf { 1 } else { 0 })
+        + (if panel > 3 && pl[3] == leaf { 1 } else { 0 })
+        + (if panel > 4 && pl[4] == leaf { 1 } else { 0 });
+}
+
+/// Finds the current root node index (`kind != 0 && parent == -1`).
+fn ui_dt_find_root(tree: Rows<UiDockNode>) -> Int {
+    return loop 11 with r = -1 {
+        let i = index();
+        let n = at(tree, i);
+        if r < 0 && n.kind != 0 && n.parent < 0 { i } else { r }
+    };
+}
+
+/// Finds the `nth` (`0..5`) active leaf (`kind == 1`) in `tree`, or `-1`.
+fn ui_dt_nth_leaf(tree: Rows<UiDockNode>, nth: Int) -> Int {
+    let res = loop 11 with s = ivec2(0, -1) {
+        let i = index();
+        if s.y >= 0 || at(tree, i).kind != 1 {
+            s
+        } else if s.x == nth {
+            ivec2(s.x + 1, i)
+        } else {
+            ivec2(s.x + 1, -1)
+        }
+    };
+    return res.y;
+}
+
+/// Finds the `nth` (`0..4`) active split node (`kind == 2 || kind == 3`) in `tree`, or `-1`.
+fn ui_dt_nth_split(tree: Rows<UiDockNode>, nth: Int) -> Int {
+    let res = loop 11 with s = ivec2(0, -1) {
+        let i = index();
+        let k = at(tree, i).kind;
+        if s.y >= 0 || (k != 2 && k != 3) {
+            s
+        } else if s.x == nth {
+            ivec2(s.x + 1, i)
+        } else {
+            ivec2(s.x + 1, -1)
+        }
+    };
+    return res.y;
+}
+
+/// Finds first two free slots (`kind == 0`) in `tree`, returning `ivec2(free0, free1)`.
+fn ui_dt_two_free(tree: Rows<UiDockNode>) -> IVec2 {
+    return loop 11 with s = ivec2(-1, -1) {
+        let i = index();
+        if at(tree, i).kind != 0 {
+            s
+        } else if s.x < 0 {
+            ivec2(i, s.y)
+        } else if s.y < 0 {
+            ivec2(s.x, i)
+        } else {
+            s
+        }
+    };
+}
+
+/// Computes the active visible panel inside leaf `leaf`.
+fn ui_dt_leaf_panel(tree: Rows<UiDockNode>, pl: [Int; 6], leaf: Int) -> Int {
+    if leaf < 0 || leaf >= 11 { return -1; }
+    let n = at(tree, leaf);
+    if n.kind != 1 { return -1; }
+    if n.a >= 0 && n.a < 6 && pl[n.a] == leaf { return n.a; }
+    return ui_dt_leaf_first_skip(pl, leaf, -1);
+}
+
+/// Returns the visible screen rect of `leaf` (accounting for `maximized_leaf`).
+fn ui_dt_leaf_rect(tree: Rows<UiDockNode>, leaf: Int, max_leaf: Int, full: Rect) -> Rect {
+    if leaf < 0 || leaf >= 11 || at(tree, leaf).kind != 1 { return Rect { lo: vec2(0.0, 0.0), hi: vec2(0.0, 0.0) }; }
+    if max_leaf >= 0 {
+        return if max_leaf == leaf { full } else { Rect { lo: vec2(0.0, 0.0), hi: vec2(0.0, 0.0) } };
+    }
+    return ui_v2r(at(tree, leaf).rect);
+}
+
+/// Returns the active content `body: Rect` of `panel` (or empty if hidden behind another tab or maximized leaf).
+fn ui_dt_panel_body(tree: Rows<UiDockNode>, pl: [Int; 6], panel: Int, max_leaf: Int, full: Rect, hdr_h: Float) -> Rect {
+    if panel < 0 || panel >= 6 { return Rect { lo: vec2(0.0, 0.0), hi: vec2(0.0, 0.0) }; }
+    let leaf = pl[panel];
+    if ui_dt_leaf_panel(tree, pl, leaf) != panel { return Rect { lo: vec2(0.0, 0.0), hi: vec2(0.0, 0.0) }; }
+    let r = ui_dt_leaf_rect(tree, leaf, max_leaf, full);
+    if (r.hi.x - r.lo.x) <= 4.0 || (r.hi.y - r.lo.y) <= 4.0 { return Rect { lo: vec2(0.0, 0.0), hi: vec2(0.0, 0.0) }; }
+    return Rect { lo: vec2(r.lo.x, min(r.hi.y, r.lo.y + hdr_h)), hi: r.hi };
+}
+
+/// Computes the draggable splitter hit rect for split node `node_id` (`kind == 2` vertical divider, `kind == 3` horizontal divider).
+fn ui_dt_splitter_rect(tree: Rows<UiDockNode>, node_id: Int, max_leaf: Int) -> Rect {
+    let empty = Rect { lo: vec2(0.0, 0.0), hi: vec2(0.0, 0.0) };
+    if max_leaf >= 0 || node_id < 0 || node_id >= 11 { return empty; }
+    let n = at(tree, node_id);
+    if (n.kind != 2 && n.kind != 3) || !ui_dt_rect_valid(n.rect) { return empty; }
+    let sh = 5.0;
+    if n.kind == 2 {
+        let sx = mix(n.rect.x, n.rect.z, clamp(n.ratio, 0.10, 0.90));
+        return Rect { lo: vec2(sx - sh, n.rect.y), hi: vec2(sx + sh, n.rect.w) };
+    }
+    let sy = mix(n.rect.y, n.rect.w, clamp(n.ratio, 0.10, 0.90));
+    return Rect { lo: vec2(n.rect.x, sy - sh), hi: vec2(n.rect.z, sy + sh) };
+}
+
+/// Computes one button rect of the 5-Way Visual Docking Compass centered inside `leaf_r`:
+/// `dir`: `0=CENTER(Tab)`, `1=LEFT`, `2=RIGHT`, `3=TOP`, `4=BOTTOM`.
+fn ui_dt_compass_btn(leaf_r: Rect, dir: Int) -> Rect {
+    let c = rect_middle(leaf_r);
+    let bs = 26.0;
+    let step = 30.0;
+    let off = match dir {
+        1 => vec2(-step, 0.0),
+        2 => vec2(step, 0.0),
+        3 => vec2(0.0, -step),
+        4 => vec2(0.0, step),
+        _ => vec2(0.0, 0.0)
+    };
+    let p = c + off;
+    return Rect { lo: p - vec2(bs * 0.5, bs * 0.5), hi: p + vec2(bs * 0.5, bs * 0.5) };
+}
+
+/// Picks directional dock drop target `ivec2(target_leaf, dir)` while dragging a tab:
+/// - `target_leaf == -2`: outer window edge (`dir = 1..4`) splits the entire root workspace!
+/// - `target_leaf >= 0`: leaf `target_leaf` (`dir = 0` Tab, `1=LEFT`, `2=RIGHT`, `3=TOP`, `4=BOTTOM`).
+fn ui_dt_pick_drop(tree: Rows<UiDockNode>, full: Rect, q: Vec2, hdr_h: Float) -> IVec2 {
+    // 1. Extreme outer window edges (18px margin) -> wrap entire root workspace!
+    let edge = 18.0;
+    if q.x <= full.lo.x + edge { return ivec2(-2, 1); }
+    if q.x >= full.hi.x - edge { return ivec2(-2, 2); }
+    if q.y >= full.lo.y && q.y <= full.lo.y + edge { return ivec2(-2, 3); }
+    if q.y >= full.hi.y - edge { return ivec2(-2, 4); }
+
+    // 2. Find hovered visible leaf
+    let hit_leaf = loop 11 with found = -1 {
+        let i = index();
+        let n = at(tree, i);
+        if found < 0 && n.kind == 1 && ui_dt_rect_valid(n.rect) && ui_pt_in4(n.rect, q) { i } else { found }
+    };
+    if hit_leaf < 0 { return ivec2(-1, 0); }
+
+    let r = ui_v2r(at(tree, hit_leaf).rect);
+    let sz = max(rect_size(r), vec2(1.0, 1.0));
+
+    // 3. Hovering tab header bar -> always TAB-STACK!
+    if q.y < r.lo.y + hdr_h { return ivec2(hit_leaf, 0); }
+
+    // 4. Center `[▣]` Compass button (30x30 around pane center) -> TAB-STACK!
+    let c = rect_middle(r);
+    if abs(q.x - c.x) <= 15.0 && abs(q.y - c.y) <= 15.0 { return ivec2(hit_leaf, 0); }
+
+    // 5. Direct hit on any of the 4 directional Compass buttons (`[◀] [▶] [▲] [▼]`)
+    if sz.x >= 96.0 && sz.y >= 96.0 {
+        if contains(ui_dt_compass_btn(r, 1), q) { return ivec2(hit_leaf, 1); }
+        if contains(ui_dt_compass_btn(r, 2), q) { return ivec2(hit_leaf, 2); }
+        if contains(ui_dt_compass_btn(r, 3), q) { return ivec2(hit_leaf, 3); }
+        if contains(ui_dt_compass_btn(r, 4), q) { return ivec2(hit_leaf, 4); }
+    }
+
+    // 6. Clean 4-quadrant diagonal split everywhere else in pane body (ZERO dead zones!)
+    let u = saturate((q.x - r.lo.x) / sz.x) - 0.5;
+    let v = saturate((q.y - r.lo.y) / sz.y) - 0.5;
+    if abs(u) >= abs(v) {
+        return ivec2(hit_leaf, if u < 0.0 { 1 } else { 2 });
+    }
+    return ivec2(hit_leaf, if v < 0.0 { 3 } else { 4 });
+}
+
+/// Computes the translucent amber drop preview rect for `(target_leaf, dir)`!
+fn ui_dt_drop_rect(tree: Rows<UiDockNode>, full: Rect, target_leaf: Int, dir: Int) -> Rect {
+    if target_leaf == -2 {
+        let w = full.hi.x - full.lo.x;
+        let h = full.hi.y - full.lo.y;
+        return match dir {
+            1 => Rect { lo: full.lo, hi: vec2(full.lo.x + w * 0.22, full.hi.y) },
+            2 => Rect { lo: vec2(full.hi.x - w * 0.22, full.lo.y), hi: full.hi },
+            3 => Rect { lo: full.lo, hi: vec2(full.hi.x, full.lo.y + h * 0.24) },
+            _ => Rect { lo: vec2(full.lo.x, full.hi.y - h * 0.24), hi: full.hi }
+        };
+    }
+    if target_leaf < 0 || target_leaf >= 11 { return Rect { lo: vec2(0.0, 0.0), hi: vec2(0.0, 0.0) }; }
+    let r = ui_v2r(at(tree, target_leaf).rect);
+    let mid = rect_middle(r);
+    return match dir {
+        1 => Rect { lo: r.lo, hi: vec2(mid.x, r.hi.y) },
+        2 => Rect { lo: vec2(mid.x, r.lo.y), hi: r.hi },
+        3 => Rect { lo: r.lo, hi: vec2(r.hi.x, mid.y) },
+        4 => Rect { lo: vec2(r.lo.x, mid.y), hi: r.hi },
+        _ => r
+    };
+}
+
+/// Computes which leaf `panel` will belong to AFTER executing a directional drop `(panel, target_leaf, dir)`.
+/// Returns the updated `panel_leaf: [Int; 6]` array (call in `state` synchronously with `ui_dt_step_redock`!).
+fn ui_dt_redock_pl(tree: Rows<UiDockNode>, pl: [Int; 6], panel: Int, target_leaf: Int, dir: Int) -> [Int; 6] {
+    if panel < 0 || panel >= 6 { return pl; }
+    let old_l = pl[panel];
+    let old_cnt = ui_dt_leaf_count(pl, old_l);
+    if target_leaf == -1 { return pl; }
+    if target_leaf == old_l && (dir == 0 || old_cnt <= 1) { return pl; }
+    if dir == 0 {
+        if target_leaf < 0 || target_leaf >= 11 || at(tree, target_leaf).kind != 1 { return pl; }
+        return ui_dt_set_i6(pl, panel, target_leaf);
+    }
+    // Directional split: if old_cnt == 1 we reuse `old_l` as the new leaf; else allocate first free slot!
+    if old_cnt <= 1 {
+        let old_p = at(tree, old_l).parent;
+        if old_p < 0 { return pl; } // cannot collapse sole root leaf
+        return ui_dt_set_i6(pl, panel, old_l);
+    }
+    let f2 = ui_dt_two_free(tree);
+    if f2.x < 0 || f2.y < 0 { return pl; }
+    return ui_dt_set_i6(pl, panel, f2.x);
+}
+
+/// Pure per-node (`id in 0..10`) BSP tree mutator for atomic directional re-docking (Tab, L/R/T/B split, Outer Edge, Auto-Collapse!).
+fn ui_dt_step_redock(
+    id: Int,
+    tree: Rows<UiDockNode>,
+    pl: [Int; 6],
+    panel: Int,
+    target_leaf: Int,
+    dir: Int
+) -> UiDockNode {
+    let me = at(tree, id);
+    if panel < 0 || panel >= 6 || target_leaf == -1 { return me; }
+    let old_l = pl[panel];
+    let old_cnt = ui_dt_leaf_count(pl, old_l);
+    if target_leaf == old_l && (dir == 0 || old_cnt <= 1) { return me; }
+
+    let fallback = ui_dt_leaf_first_skip(pl, old_l, panel);
+    let collapse = old_cnt <= 1;
+    let old_p = if collapse { at(tree, old_l).parent } else { -1 };
+    if collapse && old_p < 0 { return me; }
+
+    // Precompute collapse pointers (valid when `collapse == true`)
+    let old_p_node = if old_p >= 0 { at(tree, old_p) } else { ui_dt_empty_node() };
+    let sib = if collapse { if old_p_node.a == old_l { old_p_node.b } else { old_p_node.a } } else { -1 };
+    let gp = if collapse { old_p_node.parent } else { -1 };
+
+    // Case A: dir == 0 (TAB-STACK into `target_leaf`)
+    if dir == 0 {
+        if target_leaf < 0 || target_leaf >= 11 || at(tree, target_leaf).kind != 1 { return me; }
+        if collapse {
+            if id == old_l || id == old_p { return ui_dt_empty_node(); }
+            let n1 = if id == sib { UiDockNode { ..me, parent: gp } } else { me };
+            let n2 = if id == gp {
+                UiDockNode { ..n1, a: if n1.a == old_p { sib } else { n1.a }, b: if n1.b == old_p { sib } else { n1.b } }
+            } else {
+                n1
+            };
+            return if id == target_leaf { UiDockNode { ..n2, a: panel } } else { n2 };
+        }
+        if id == old_l { return UiDockNode { ..me, a: fallback }; }
+        if id == target_leaf { return UiDockNode { ..me, a: panel }; }
+        return me;
+    }
+
+    // Case B: dir in 1..4 (DIRECTIONAL SPLIT around `T`, reusing `old_l`/`old_p` when collapsing or allocating 2 free slots!)
+    let f2 = ui_dt_two_free(tree);
+    let new_l = if collapse { old_l } else { f2.x };
+    let new_s = if collapse { old_p } else { f2.y };
+    if new_l < 0 || new_s < 0 { return me; }
+
+    let root_before = ui_dt_find_root(tree);
+    let root_after_col = if collapse && root_before == old_p { sib } else { root_before };
+    let t_node = if target_leaf == -2 { root_after_col } else { target_leaf };
+    if t_node < 0 || t_node >= 11 || t_node == new_l || t_node == new_s { return me; }
+
+    // Parent of `t_node` AFTER the collapse step:
+    let tp_raw = at(tree, t_node).parent;
+    let tp = if collapse && t_node == sib { gp } else { tp_raw };
+
+    let split_kind = if dir == 1 || dir == 2 { 2 } else { 3 };
+    let first_new = dir == 1 || dir == 3;
+    let init_ratio = if target_leaf == -2 {
+        if first_new { 0.22 } else { 0.78 }
+    } else {
+        0.50
+    };
+
+    if id == new_s {
+        return ui_dt_split(split_kind, tp, if first_new { new_l } else { t_node }, if first_new { t_node } else { new_l }, init_ratio);
+    }
+    if id == new_l {
+        return ui_dt_leaf(new_s, panel);
+    }
+
+    // Apply collapse to surviving nodes first, then rewire `t_node` and `tp`!
+    let c0 = if collapse && id == sib { UiDockNode { ..me, parent: gp } } else { me };
+    let c1 = if collapse && id == gp {
+        UiDockNode { ..c0, a: if c0.a == old_p { sib } else { c0.a }, b: if c0.b == old_p { sib } else { c0.b } }
+    } else if !collapse && id == old_l {
+        UiDockNode { ..c0, a: fallback }
+    } else {
+        c0
+    };
+
+    let d0 = if id == t_node { UiDockNode { ..c1, parent: new_s } } else { c1 };
+    return if id == tp {
+        UiDockNode { ..d0, a: if d0.a == t_node { new_s } else { d0.a }, b: if d0.b == t_node { new_s } else { d0.b } }
+    } else {
+        d0
+    };
+}
+
+/// Iterative top-down BSP rect propagation step (`times = 6; carry prev <- result; domain = 11;`).
+/// Computes exact screen rectangles for EVERY active node in an arbitrary 11-node nested split tree!
+kernel ui_ecs.dock_solve@1 {
+    requires { field.read; field.write; input.read; }
+    param topbar_h: Float = 36.0;
+    input prev: Rows<UiDockNode>;
+    output result: Rows<UiDockNode>;
+    compute {
+        let id = element();
+        let me = at(prev, id);
+        if me.kind == 0 {
+            return UiDockNode { ..me, rect: vec4(0.0, 0.0, 0.0, 0.0) };
+        }
+        let sc = max(scale(), 1.0);
+        let win = max(window() / sc, vec2(760.0, 480.0));
+        if me.parent < 0 {
+            return UiDockNode { ..me, rect: vec4(0.0, topbar_h, win.x, win.y) };
+        }
+        let p = at(prev, me.parent);
+        let pr = p.rect;
+        if !ui_dt_rect_valid(pr) { return me; }
+        let is_a = p.a == id;
+        let r = clamp(p.ratio, 0.10, 0.90);
+        let my_r = if p.kind == 2 {
+            let sx = floor(mix(pr.x, pr.z, r));
+            if is_a { vec4(pr.x, pr.y, sx, pr.w) } else { vec4(sx, pr.y, pr.z, pr.w) }
+        } else {
+            let sy = floor(mix(pr.y, pr.w, r));
+            if is_a { vec4(pr.x, pr.y, pr.z, sy) } else { vec4(pr.x, sy, pr.z, pr.w) }
+        };
+        return UiDockNode { ..me, rect: my_r };
+    }
+}

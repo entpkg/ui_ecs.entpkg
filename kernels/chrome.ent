@@ -7,41 +7,123 @@ use "ui.entpkg";
 use "workspace.ent";
 use "icons.ent";
 
-/// Compact semantic color theme for `ui_ecs@1` standard controls & tile compositing.
+/// Compact semantic color & pixel-art style theme for `ui_ecs@1` standard controls & tile compositing.
 struct UiTheme {
-    bg: Vec3;
-    surface: Vec3;
-    border: Vec3;
-    accent: Vec3;
-    accent2: Vec3;
-    ink: Vec3;
-    muted: Vec3;
+    bg: Vec3;          // deepest workspace / canvas backdrop
+    surface: Vec3;     // panel interior background
+    header: Vec3;      // topbar / dock tab-bar chrome
+    ctrl: Vec3;        // idle button / input fill
+    border: Vec3;      // 1px frame & divider border
+    accent: Vec3;      // primary brand / active highlight
+    accent2: Vec3;     // secondary action / paint / mint highlight
+    ink: Vec3;         // primary crisp foreground text/icon ink
+    muted: Vec3;       // secondary subtle label ink
+    pixel_ui: Float;   // 1.0 = crisp pixel-art 1px notched corners, top/bottom pixel bevels, hard pixel icons & text shadow
 }
 
-/// Pixel Composer–inspired minimalist obsidian charcoal + warm signature amber + mint theme.
+/// Skin 0 — Soul Obsidian Violet (灵魂黑紫): cosmic obsidian + velvet violet surfaces + electric soul purple + cyber mint!
+fn ui_theme_soul_violet() -> UiTheme {
+    return UiTheme {
+        bg: vec3(0.043, 0.039, 0.071),
+        surface: vec3(0.078, 0.071, 0.125),
+        header: vec3(0.059, 0.053, 0.096),
+        ctrl: vec3(0.112, 0.102, 0.176),
+        border: vec3(0.245, 0.215, 0.365),
+        accent: vec3(0.675, 0.435, 1.000),
+        accent2: vec3(0.200, 0.910, 0.840),
+        ink: vec3(0.955, 0.945, 1.000),
+        muted: vec3(0.560, 0.525, 0.700),
+        pixel_ui: 1.0
+    };
+}
+
+/// Skin 1 — Minimalist Pitch Black (极简黑): pure carbon black + surgical monochrome silver + ice-mint accent!
+fn ui_theme_minimal_black() -> UiTheme {
+    return UiTheme {
+        bg: vec3(0.028, 0.028, 0.033),
+        surface: vec3(0.058, 0.058, 0.068),
+        header: vec3(0.042, 0.042, 0.050),
+        ctrl: vec3(0.095, 0.096, 0.110),
+        border: vec3(0.205, 0.210, 0.240),
+        accent: vec3(0.930, 0.945, 0.975),
+        accent2: vec3(0.320, 0.880, 0.720),
+        ink: vec3(0.985, 0.990, 1.000),
+        muted: vec3(0.500, 0.515, 0.565),
+        pixel_ui: 1.0
+    };
+}
+
+/// Skin 2 — Classic Blender 2.7x Era (Blender 2.79 经典工业灰橙): authentic 2.7x charcoal slate + relief bevels + Blender orange!
+fn ui_theme_blender27() -> UiTheme {
+    return UiTheme {
+        bg: vec3(0.205, 0.205, 0.205),
+        surface: vec3(0.268, 0.268, 0.268),
+        header: vec3(0.232, 0.232, 0.232),
+        ctrl: vec3(0.335, 0.335, 0.335),
+        border: vec3(0.140, 0.140, 0.140),
+        accent: vec3(0.960, 0.475, 0.165),
+        accent2: vec3(0.395, 0.730, 0.460),
+        ink: vec3(0.930, 0.930, 0.930),
+        muted: vec3(0.715, 0.715, 0.715),
+        pixel_ui: 1.0
+    };
+}
+
+/// Skin 3 — Pixel Composer Obsidian Amber (黑曜琥珀): deep indigo-charcoal + warm signature amber + mint!
 fn ui_theme_obsidian_amber() -> UiTheme {
     return UiTheme {
         bg: vec3(0.050, 0.054, 0.076),
         surface: vec3(0.082, 0.088, 0.118),
-        border: vec3(0.22, 0.25, 0.34),
-        accent: vec3(1.00, 0.56, 0.22),
-        accent2: vec3(0.18, 0.90, 0.62),
-        ink: vec3(0.96, 0.98, 1.00),
-        muted: vec3(0.56, 0.62, 0.74)
+        header: vec3(0.064, 0.068, 0.094),
+        ctrl: vec3(0.112, 0.120, 0.162),
+        border: vec3(0.220, 0.250, 0.340),
+        accent: vec3(1.000, 0.560, 0.220),
+        accent2: vec3(0.180, 0.900, 0.620),
+        ink: vec3(0.960, 0.980, 1.000),
+        muted: vec3(0.560, 0.620, 0.740),
+        pixel_ui: 1.0
     };
 }
 
-/// Classic architectural midnight slate + electric violet + cyan theme.
-fn ui_theme_midnight_violet() -> UiTheme {
-    return UiTheme {
-        bg: vec3(0.035, 0.038, 0.060),
-        surface: vec3(0.075, 0.078, 0.118),
-        border: vec3(0.26, 0.28, 0.40),
-        accent: vec3(0.74, 0.45, 1.00),
-        accent2: vec3(0.28, 0.86, 0.98),
-        ink: vec3(0.96, 0.97, 1.00),
-        muted: vec3(0.58, 0.62, 0.76)
+/// Backward-compatible alias for `ui_theme_soul_violet()`.
+fn ui_theme_midnight_violet() -> UiTheme { return ui_theme_soul_violet(); }
+
+/// Selects one of the 4 built-in studio skins (`0=SOUL`, `1=MINIMAL`, `2=BLEN27`, `3=AMBER`).
+fn ui_theme_by_id(id: Int) -> UiTheme {
+    return match id {
+        0 => ui_theme_soul_violet(),
+        1 => ui_theme_minimal_black(),
+        2 => ui_theme_blender27(),
+        _ => ui_theme_obsidian_amber()
     };
+}
+
+/// Crisp pixel-art box with 1px notched outer corners, 1px hard border, and subtle 1px top/bottom pixel bevel!
+fn ui_draw_pixel_box(r: Rect, bg: Vec4, bd: Vec4, bevel: Float, q: Vec2) -> Vec4 {
+    let x0 = floor(r.lo.x);
+    let y0 = floor(r.lo.y);
+    let x1 = floor(r.hi.x) - 1.0;
+    let y1 = floor(r.hi.y) - 1.0;
+    let px = floor(q.x);
+    let py = floor(q.y);
+    if px < x0 || px > x1 || py < y0 || py > y1 { return clear(); }
+    let w = x1 - x0;
+    let h = y1 - y0;
+    let on_l = px == x0;
+    let on_r = px == x1;
+    let on_t = py == y0;
+    let on_b = py == y1;
+    // Authentic 1px pixel-art corner notch on rects >= 6x6!
+    if w >= 5.0 && h >= 5.0 && (on_l || on_r) && (on_t || on_b) { return clear(); }
+    let on_notch_inner = w >= 5.0 && h >= 5.0 && ((px == x0 + 1.0 || px == x1 - 1.0) && (py == y0 + 1.0 || py == y1 - 1.0));
+    if on_l || on_r || on_t || on_b || on_notch_inner { return bd; }
+    let sheen = if bevel > 0.001 {
+        if py == y0 + 1.0 { bevel } else if py == y1 - 1.0 { -bevel * 1.15 } else { 0.0 }
+    } else {
+        0.0
+    };
+    let col = clamp(bg.rgb + vec3(sheen, sheen, sheen), vec3(0.0, 0.0, 0.0), vec3(1.0, 1.0, 1.0));
+    return vec4(col, bg.a);
 }
 
 /// Sharp zero-radius minimalist container with directional 3-stop chromatic edge gradient

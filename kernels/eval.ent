@@ -1,7 +1,6 @@
 // Out-of-the-Box Standard 32x32 Tile Primitive Evaluator & Compositor (`ui_ecs@1`):
-// Evaluates ALL 23 standard `UiPrimBody` variants (Rect, RectFeathered, Slider, Sharp, Disc, RingDisc,
-// Segment, Chevron, IconGlyph, IconBtn, TabItem, TextInline, Sash, Scrollbar, ColorSwatch, ColorWheel,
-// ColorSliders, Button, Toggle, Checkbox, Progress, Knob), leaving ONLY `Custom` for app-domain rendering!
+// Evaluates ALL 23 standard `UiPrimBody` variants with dual Smooth / Pixel-Perfect UI rendering
+// (`theme.pixel_ui > 0.5`: crisp 1px notched pixel bevels, hard binary pixel icons, 1px pixel-font shadow!).
 use "text.entpkg";
 use "ui.entpkg";
 use "entity.ent";
@@ -11,20 +10,65 @@ use "chrome.ent";
 use "pack.ent";
 use "draw.ent";
 
-fn ui_eval_rect(rv: Vec4, fcol: Vec4, sh_off: Vec4, bd: Vec4, p: Vec4, q: Vec2) -> Vec4 {
+fn ui_eval_text_shadow(
+    font: Atlas,
+    words: Codes,
+    stride: Int,
+    slot: Int,
+    t0: IVec4,
+    t1: IVec4,
+    len: Int,
+    pi: IVec2,
+    org: IVec2,
+    ink: Vec4,
+    pixel_mode: Bool
+) -> Vec4 {
+    if ui_text_ink(font, words, stride, slot, t0, t1, len, pi, org) { return ink; }
+    if pixel_mode && ui_text_ink(font, words, stride, slot, t0, t1, len, pi, org + ivec2(0, 1)) {
+        return vec4(0.02, 0.02, 0.03, ink.a * 0.62);
+    }
+    return clear();
+}
+
+fn ui_eval_rect(rv: Vec4, fcol: Vec4, sh_off: Vec4, bd: Vec4, p: Vec4, px_mode: Bool, q: Vec2) -> Vec4 {
     let r = ui_v2r(rv);
     let rad = p.x;
     let bdw = p.y;
+    if px_mode && rad > 0.5 && bdw <= 1.6 {
+        let sh = if p.w > 0.001 {
+            let sr = Rect { lo: floor(r.lo + vec2(2.0, 2.0)), hi: floor(r.hi + vec2(2.0, 2.0)) };
+            if contains(sr, q) { vec4(0.01, 0.01, 0.02, p.w * 0.72) } else { clear() }
+        } else {
+            clear()
+        };
+        let box_c = ui_draw_pixel_box(r, fcol, if bdw > 0.01 && bd.a > 0.001 { bd } else { fcol }, 0.03, q);
+        return over(sh, box_c);
+    }
     let sh = if p.w > 0.001 { shadow(r, rad, sh_off.xy, p.z, p.w, q) } else { clear() };
     let body = fill(r, rad, fcol, q);
     let edge = if bdw > 0.01 && bd.a > 0.001 { outline(r, rad, bdw, bd, q) } else { clear() };
     return over(over(sh, body), edge);
 }
 
-fn ui_eval_slider(trv: Vec4, tcol: Vec4, fcol: Vec4, kcol: Vec4, rcol: Vec4, p: Vec4, q: Vec2) -> Vec4 {
+fn ui_eval_slider(trv: Vec4, tcol: Vec4, fcol: Vec4, kcol: Vec4, rcol: Vec4, p: Vec4, px_mode: Bool, q: Vec2) -> Vec4 {
     let tr = ui_v2r(trv);
+    let frac = saturate(p.y);
+    if px_mode {
+        let fill_hi = floor(mix(tr.lo.x + 1.0, tr.hi.x - 1.0, frac));
+        let track_l = ui_draw_pixel_box(tr, tcol, vec4(0.14, 0.15, 0.20, 0.95), -0.02, q);
+        let fill_r = Rect { lo: vec2(tr.lo.x + 1.0, tr.lo.y + 1.0), hi: vec2(max(tr.lo.x + 2.0, fill_hi), tr.hi.y - 1.0) };
+        let fl = if contains(fill_r, q) {
+            let top = floor(q.y) == floor(fill_r.lo.y);
+            vec4(if top { min(fcol.rgb + vec3(0.08, 0.08, 0.08), vec3(1.0, 1.0, 1.0)) } else { fcol.rgb }, fcol.a)
+        } else {
+            clear()
+        };
+        let kr = Rect { lo: vec2(fill_hi - 4.0, tr.lo.y - 2.0), hi: vec2(fill_hi + 5.0, tr.hi.y + 2.0) };
+        let knob = ui_draw_pixel_box(kr, kcol, rcol, 0.06, q);
+        return over(over(track_l, fl), knob);
+    }
     let rad = p.x;
-    let fill_hi = mix(tr.lo.x, tr.hi.x, saturate(p.y));
+    let fill_hi = mix(tr.lo.x, tr.hi.x, frac);
     let fill_r = Rect { lo: tr.lo, hi: vec2(max(tr.lo.x + 2.0, fill_hi), tr.hi.y) };
     let knob_c = vec2(fill_hi, rect_middle(tr).y);
     let track_l = over(
@@ -38,42 +82,65 @@ fn ui_eval_slider(trv: Vec4, tcol: Vec4, fcol: Vec4, kcol: Vec4, rcol: Vec4, p: 
     return over(track_l, knob);
 }
 
-fn ui_eval_icon_glyph(p: Vec4, col: Vec4, slot: Int, q: Vec2) -> Vec4 {
+fn ui_eval_icon_glyph(p: Vec4, col: Vec4, slot: Int, px_mode: Bool, q: Vec2) -> Vec4 {
+    let pq = if px_mode { floor(q) + 0.5 } else { q };
     let c = p.xy;
     let half = max(7.5 * p.z, 4.0);
-    let ip = (q - c) / half;
-    let ia = if abs(ip.x) <= 1.0 && abs(ip.y) <= 1.0 { ui_icon_alpha(slot, ip) } else { 0.0 };
+    let ip = (pq - c) / half;
+    let raw = if abs(ip.x) <= 1.0 && abs(ip.y) <= 1.0 { ui_icon_alpha(slot, ip) } else { 0.0 };
+    let ia = if px_mode { if raw >= 0.46 { 1.0 } else { 0.0 } } else { raw };
     return vec4(col.rgb, col.a * ia);
 }
 
-fn ui_eval_icon_btn(rv: Vec4, ink: Vec4, bg: Vec4, bd: Vec4, slot: Int, badge: Int, q: Vec2) -> Vec4 {
+fn ui_eval_icon_btn(rv: Vec4, ink: Vec4, bg: Vec4, bd: Vec4, slot: Int, badge: Int, px_mode: Bool, q: Vec2) -> Vec4 {
     let r = ui_v2r(rv);
-    let box_c = over(fill(r, 4.0, bg, q), outline(r, 4.0, 1.0, bd, q));
-    let c = rect_middle(r);
+    let box_c = if px_mode {
+        ui_draw_pixel_box(r, bg, bd, 0.055, q)
+    } else {
+        over(fill(r, 4.0, bg, q), outline(r, 4.0, 1.0, bd, q))
+    };
+    let pq = if px_mode { floor(q) + 0.5 } else { q };
+    let c = floor(rect_middle(r)) + 0.5;
     let half = max(min(r.hi.x - r.lo.x, r.hi.y - r.lo.y) * 0.42, 4.0);
-    let ip = (q - c) / half;
-    let ia = if abs(ip.x) <= 1.0 && abs(ip.y) <= 1.0 { ui_icon_alpha(slot, ip) } else { 0.0 };
+    let ip = (pq - c) / half;
+    let raw = if abs(ip.x) <= 1.0 && abs(ip.y) <= 1.0 { ui_icon_alpha(slot, ip) } else { 0.0 };
+    let ia = if px_mode { if raw >= 0.46 { 1.0 } else { 0.0 } } else { raw };
     let res = over(box_c, vec4(ink.rgb, ink.a * ia));
     return if badge != 0 {
-        over(res, disc(vec2(r.hi.x - 4.0, r.lo.y + 4.0), 2.4, vec4(1.0, 0.56, 0.22, 1.0), q))
+        over(res, disc(vec2(r.hi.x - 4.0, r.lo.y + 4.0), 2.2, vec4(1.0, 0.56, 0.22, 1.0), q))
     } else {
         res
     };
 }
 
-fn ui_eval_tab(rv: Vec4, ink: Vec4, bg: Vec4, accent: Vec4, lbl: Int, act: Int, q: Vec2, pi: IVec2, font: Atlas, words: Codes, stride: Int) -> Vec4 {
+fn ui_eval_tab(rv: Vec4, ink: Vec4, bg: Vec4, accent: Vec4, lbl: Int, act: Int, px_mode: Bool, q: Vec2, pi: IVec2, font: Atlas, words: Codes, stride: Int) -> Vec4 {
     let r = ui_v2r(rv);
-    let box_c = fill(r, 4.0, bg, q);
-    let ul = if act != 0 {
-        let ur = Rect { lo: vec2(r.lo.x + 4.0, r.hi.y - 2.2), hi: vec2(r.hi.x - 4.0, r.hi.y) };
-        fill(ur, 1.0, accent, q)
+    let base = if px_mode {
+        let bcol = if act != 0 { vec4(mix(bg.rgb, accent.rgb, 0.35), 1.0) } else { vec4(bg.rgb * 0.80, 1.0) };
+        let b = ui_draw_pixel_box(r, bg, bcol, if act != 0 { 0.05 } else { 0.02 }, q);
+        let ul = if act != 0 && floor(q.y) >= floor(r.hi.y) - 2.0 && floor(q.y) <= floor(r.hi.y) - 1.0 && floor(q.x) >= floor(r.lo.x) + 2.0 && floor(q.x) <= floor(r.hi.x) - 3.0 {
+            accent
+        } else {
+            clear()
+        };
+        over(b, ul)
+    } else {
+        let box_c = fill(r, 4.0, bg, q);
+        let ul = if act != 0 {
+            let ur = Rect { lo: vec2(r.lo.x + 4.0, r.hi.y - 2.2), hi: vec2(r.hi.x - 4.0, r.hi.y) };
+            fill(ur, 1.0, accent, q)
+        } else {
+            clear()
+        };
+        over(box_c, ul)
+    };
+    let tx = ivec2(int(floor(r.lo.x + 7.0)), int(floor(rect_middle(r).y - 4.0)));
+    let tl = if lbl >= 0 {
+        ui_eval_text_shadow(font, words, stride, lbl, ivec4(0, 0, 0, 0), ivec4(0, 0, 0, 0), 0, pi, tx, ink, px_mode)
     } else {
         clear()
     };
-    let tx = ivec2(int(floor(r.lo.x + 7.0)), int(floor(rect_middle(r).y - 4.0)));
-    let lit = lbl >= 0 && ui_text_ink(font, words, stride, lbl, ivec4(0, 0, 0, 0), ivec4(0, 0, 0, 0), 0, pi, tx);
-    let base = over(box_c, ul);
-    return if lit { over(base, ink) } else { base };
+    return over(base, tl);
 }
 
 fn ui_eval_button(
@@ -87,6 +154,7 @@ fn ui_eval_button(
     t1: IVec4,
     slot: Int,
     len: Int,
+    px_mode: Bool,
     q: Vec2,
     pi: IVec2,
     font: Atlas,
@@ -94,22 +162,35 @@ fn ui_eval_button(
     stride: Int
 ) -> Vec4 {
     let r = ui_v2r(rv);
-    let rad = p.x;
     let xpad = p.y;
-    let box_c = fill(r, rad, bg, q);
-    let acc_l = if deco.a > 0.01 {
-        let sr = Rect { lo: r.lo + vec2(3.0, 4.0), hi: vec2(r.lo.x + 5.6, r.hi.y - 4.0) };
-        fill(sr, 1.2, deco, q)
-    } else if deco.a < -0.5 {
-        disc(vec2(r.lo.x + 11.0, rect_middle(r).y), 3.6, vec4(deco.rgb, 1.0), q)
+    let base = if px_mode {
+        let b = ui_draw_pixel_box(r, bg, bd, 0.055, q);
+        let acc_l = if deco.a > 0.01 {
+            let sr = Rect { lo: vec2(floor(r.lo.x) + 3.0, floor(r.lo.y) + 4.0), hi: vec2(floor(r.lo.x) + 6.0, floor(r.hi.y) - 4.0) };
+            if contains(sr, q) { vec4(deco.rgb, 1.0) } else { clear() }
+        } else if deco.a < -0.5 {
+            let dr = Rect { lo: vec2(floor(r.lo.x) + 8.0, floor(rect_middle(r).y) - 3.0), hi: vec2(floor(r.lo.x) + 14.0, floor(rect_middle(r).y) + 3.0) };
+            ui_draw_pixel_box(dr, vec4(deco.rgb, 1.0), vec4(deco.rgb, 1.0), 0.12, q)
+        } else {
+            clear()
+        };
+        over(b, acc_l)
     } else {
-        clear()
+        let rad = p.x;
+        let box_c = fill(r, rad, bg, q);
+        let acc_l = if deco.a > 0.01 {
+            let sr = Rect { lo: r.lo + vec2(3.0, 4.0), hi: vec2(r.lo.x + 5.6, r.hi.y - 4.0) };
+            fill(sr, 1.2, deco, q)
+        } else if deco.a < -0.5 {
+            disc(vec2(r.lo.x + 11.0, rect_middle(r).y), 3.6, vec4(deco.rgb, 1.0), q)
+        } else {
+            clear()
+        };
+        over(over(box_c, acc_l), outline(r, rad, 1.0, bd, q))
     };
-    let edge = outline(r, rad, 1.0, bd, q);
     let tx = ivec2(int(floor(r.lo.x + xpad)), int(floor(rect_middle(r).y - 4.0)));
-    let lit = ui_text_ink(font, words, stride, slot, t0, t1, len, pi, tx);
-    let base = over(over(box_c, acc_l), edge);
-    return if lit { over(base, ink) } else { base };
+    let tl = ui_eval_text_shadow(font, words, stride, slot, t0, t1, len, pi, tx, ink, px_mode);
+    return over(base, tl);
 }
 
 /// Evaluates ANY standard `UiPrimBody` variant at logical point `q` (`pi = ivec2(floor(q))`).
@@ -124,8 +205,9 @@ fn ui_eval_prim_std(
     pi: IVec2
 ) -> Vec4 {
     if !ui_pt_in4(prim.clip, q) || !ui_pt_in4(prim.rect, q) { return clear(); }
+    let px_mode = theme.pixel_ui > 0.5;
     return match prim.body {
-        UiPrimBody.Rect { r, fill, sh_off, bd, p } => ui_eval_rect(r, fill, sh_off, bd, p, q),
+        UiPrimBody.Rect { r, fill, sh_off, bd, p } => ui_eval_rect(r, fill, sh_off, bd, p, px_mode, q),
         UiPrimBody.RectFeathered { dr, fill, p, dock } => {
             let d = ui_v2r(dr);
             let k = max(p.x, 0.5);
@@ -138,21 +220,21 @@ fn ui_eval_prim_std(
             vec4(fill.rgb, fill.a * smoothstep(0.0, 14.0 * k, dist_e))
         },
         UiPrimBody.Slider { track, track_col, fill_col, knob_col, ring_col, p } =>
-            ui_eval_slider(track, track_col, fill_col, knob_col, ring_col, p, q),
+            ui_eval_slider(track, track_col, fill_col, knob_col, ring_col, p, px_mode, q),
         UiPrimBody.Sharp { bg_top, bg_bot, gc0, gc1, gc2, p } =>
             ui_draw_sharp_box(ui_v2r(prim.rect), p.x, false, bg_top, bg_bot, gc0, gc1, gc2, p.y, q),
         UiPrimBody.Disc { col, p } => disc(p.xy, p.z, col, q),
         UiPrimBody.RingDisc { ring_col, disc_col, p, center } =>
             over(disc(center.xy, p.z, disc_col, q), ring(center.xy, p.x, p.y, ring_col, q)),
         UiPrimBody.Segment { col, p, ends } => segment(ends.xy, ends.zw, p.x, col, q),
-        UiPrimBody.Chevron { col, p, dir } => ui_draw_soft_chevron(p.xy, p.z, p.w, dir, col, q),
-        UiPrimBody.IconGlyph { col, p, slot } => ui_eval_icon_glyph(p, col, slot, q),
-        UiPrimBody.IconBtn { r, ink, bg, bd, slot, badge } => ui_eval_icon_btn(r, ink, bg, bd, slot, badge, q),
+        UiPrimBody.Chevron { col, p, dir } => ui_draw_soft_chevron(p.xy, p.z, p.w, dir, col, if px_mode { floor(q) + 0.5 } else { q }),
+        UiPrimBody.IconGlyph { col, p, slot } => ui_eval_icon_glyph(p, col, slot, px_mode, q),
+        UiPrimBody.IconBtn { r, ink, bg, bd, slot, badge } => ui_eval_icon_btn(r, ink, bg, bd, slot, badge, px_mode, q),
         UiPrimBody.TabItem { r, ink, bg, accent, glyph, active } =>
-            ui_eval_tab(r, ink, bg, accent, glyph, active, q, pi, font, words, word_stride),
+            ui_eval_tab(r, ink, bg, accent, glyph, active, px_mode, q, pi, font, words, word_stride),
         UiPrimBody.TextInline { col, p, t0, t1, slot, len } => {
             let org = ivec2(int(floor(p.x)), int(floor(p.y)));
-            if ui_text_ink(font, words, word_stride, slot, t0, t1, len, pi, org) { col } else { clear() }
+            ui_eval_text_shadow(font, words, word_stride, slot, t0, t1, len, pi, org, col, px_mode)
         },
         UiPrimBody.Sash { span, p, state, flags } =>
             ui_draw_feathered_sash(
@@ -173,13 +255,17 @@ fn ui_eval_prim_std(
                 )
             },
         UiPrimBody.ColorSwatch { rgba, bd, p } =>
-            over(fill(ui_v2r(prim.rect), 3.5, rgba, q), outline(ui_v2r(prim.rect), 3.5, max(p.x, 1.0), bd, q)),
+            if px_mode {
+                ui_draw_pixel_box(ui_v2r(prim.rect), rgba, bd, 0.04, q)
+            } else {
+                over(fill(ui_v2r(prim.rect), 3.5, rgba, q), outline(ui_v2r(prim.rect), 3.5, max(p.x, 1.0), bd, q))
+            },
         UiPrimBody.ColorWheel { hsv_s, flags } =>
             ui_draw_color_wheel(ui_v2r(prim.rect), hsv_s.xyz, (flags & 2) != 0, q),
         UiPrimBody.ColorSliders { rgba, flags } =>
             ui_draw_color_sliders(ui_v2r(prim.rect), rgba, (flags & 1) != 0, q),
         UiPrimBody.Button { r, bg, bd, deco, ink, p, t0, t1, slot, len } =>
-            ui_eval_button(r, bg, bd, deco, ink, p, t0, t1, slot, len, q, pi, font, words, word_stride),
+            ui_eval_button(r, bg, bd, deco, ink, p, t0, t1, slot, len, px_mode, q, pi, font, words, word_stride),
         UiPrimBody.Toggle { r, bg, accent, thumb, on } =>
             ui_draw_toggle(ui_v2r(r), on != 0, bg, accent, thumb, q),
         UiPrimBody.Checkbox { r, bg, accent, bd, state } =>
@@ -192,7 +278,7 @@ fn ui_eval_prim_std(
     };
 }
 
-/// Ready-to-wire standard 32x32 GPU Tile Compositor for apps that use standard `UiPrim` controls (zero custom shader code!).
+/// Ready-to-wire standard 32x32 GPU Tile Compositor (`theme_id`: 0=SOUL, 1=MINIMAL, 2=BLEN27, 3=AMBER).
 kernel ui_ecs.composite@1 {
     requires { field.read; field.write; input.read; }
     param word_stride: Int = 12;
@@ -206,7 +292,7 @@ kernel ui_ecs.composite@1 {
         let sc = max(scale(), 1.0);
         let q = (coord() + 0.5) / sc;
         let pi = ivec2(int(floor(q.x)), int(floor(q.y)));
-        let theme = if theme_id == 1 { ui_theme_midnight_violet() } else { ui_theme_obsidian_amber() };
+        let theme = ui_theme_by_id(theme_id);
         let bin = ui_bin_at(bins, q);
         let n = min(bin.n, 24);
         let rgb = loop 24 with acc = theme.bg {
