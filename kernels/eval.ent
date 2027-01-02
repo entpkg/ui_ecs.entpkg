@@ -278,7 +278,22 @@ fn ui_eval_button(
     };
     let tx = ivec2(int(floor(r.lo.x + xpad)), int(floor(rect_middle(r).y - 4.0)));
     let tl = ui_eval_text_era(font, words, stride, slot, t0, t1, len, pi, tx, ink, th.pixel_ui);
-    return over(base, tl);
+    // Optional crisp pixel-art Dropdown chevron (`p.z == 1.0` -> ▼ closed, `p.z == 2.0` -> ▲ open!)
+    let ch_l = if p.z > 0.5 {
+        let cx = floor(r.hi.x - 10.0);
+        let cy = floor(rect_middle(r).y);
+        let px = floor(q.x) - cx;
+        let py = floor(q.y) - cy;
+        let hit = if p.z >= 1.5 {
+            (py == -1.0 && px == 0.0) || (py == 0.0 && abs(px) <= 1.0) || (py == 1.0 && abs(px) <= 2.0)
+        } else {
+            (py == -1.0 && abs(px) <= 2.0) || (py == 0.0 && abs(px) <= 1.0) || (py == 1.0 && px == 0.0)
+        };
+        if hit { ink } else { clear() }
+    } else {
+        clear()
+    };
+    return over(over(base, tl), ch_l);
 }
 
 /// Evaluates ANY standard `UiPrimBody` variant at logical point `q` (`pi = ivec2(floor(q))`).
@@ -398,6 +413,8 @@ fn ui_eval_prim_std(
             },
         UiPrimBody.Knob { center, track, accent, knob, p } =>
             ui_draw_knob(center.xy, center.z, p.x, track, accent, knob, q),
+        UiPrimBody.PieRing { center_r, bg, bd, accent, ptr_v, count, active } =>
+            ui_draw_pie_ring(center_r.xy, center_r.z, center_r.w, count, active, ptr_v.xy, bg, bd, accent, theme, q),
         _ => clear()
     };
 }

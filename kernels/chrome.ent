@@ -214,6 +214,121 @@ fn ui_draw_era_box(r: Rect, bg: Vec4, bd: Vec4, bevel: Float, th: UiTheme, activ
     return ui_draw_pixel_box(r, bg, bd, bevel, q);
 }
 
+/// Cross-Era GPU Analytical Radial Pie Menu Ring (`ui_draw_pie_ring`):
+/// Renders the annular sector dial, active highlighted wedge, radial spoke dividers,
+/// center cancel hub, and directional pointer ray across Modern Pixel, 1986 NES8, and 1989 DMG89!
+fn ui_draw_pie_ring(
+    center: Vec2,
+    inner_r: Float,
+    outer_r: Float,
+    count: Int,
+    active_idx: Int,
+    ptr_q: Vec2,
+    bg_col: Vec4,
+    bd_col: Vec4,
+    acc_col: Vec4,
+    th: UiTheme,
+    q: Vec2
+) -> Vec4 {
+    let is_nes = th.pixel_ui >= 1.5 && th.pixel_ui < 2.5;
+    let is_dmg = th.pixel_ui >= 2.5;
+    let is_px = th.pixel_ui > 0.5;
+    let pq = if is_nes || is_dmg { floor(q * 0.5) * 2.0 + 1.0 } else if is_px { floor(q) + 0.5 } else { q };
+    let c = floor(center) + 0.5;
+    let d = pq - c;
+    let dist = length(d);
+    if dist > outer_r + 6.0 { return clear(); }
+
+    let c_f = float(max(count, 1));
+    let ang = atan2(d.y, d.x) + 1.5707963;
+    let norm = fract(ang / 6.2831853 + 0.5 / c_f);
+    let sec = clamp(int(floor(norm * c_f)), 0, max(count - 1, 0));
+    let sec_frac = fract(norm * c_f);
+    let edge_ang = min(sec_frac, 1.0 - sec_frac) * (6.2831853 / c_f);
+    let spoke_dist = edge_ang * dist;
+
+    // 1. Soft / stepped outer shadow behind ring
+    let sh_d = length((pq - vec2(2.0, 3.0)) - c);
+    let sh = if sh_d <= outer_r + 1.0 && dist > outer_r {
+        if is_dmg {
+            if ui_bayer2_bit(int(floor(q.x)), int(floor(q.y))) == 0 { vec4(0.059, 0.220, 0.059, 0.65) } else { clear() }
+        } else if is_nes {
+            vec4(0.015, 0.015, 0.035, 0.85)
+        } else {
+            vec4(0.01, 0.01, 0.02, 0.42)
+        }
+    } else {
+        clear()
+    };
+
+    // 2. Center Cancel Hub (0 .. inner_r)
+    if dist <= inner_r {
+        let on_hub_bd = abs(dist - inner_r) <= (if is_nes || is_dmg { 1.6 } else { 1.1 });
+        let on_hub_in = is_nes && abs(dist - (inner_r - 2.0)) <= 1.1;
+        let hub_bd = if active_idx >= 0 { acc_col } else { bd_col };
+        if on_hub_bd {
+            return vec4(if is_nes { vec3(0.02, 0.02, 0.04) } else { hub_bd.rgb }, 1.0);
+        }
+        if on_hub_in {
+            return vec4(hub_bd.rgb, 1.0);
+        }
+        // Directional pointer ray inside hub pointing toward mouse!
+        let pd = ptr_q - c;
+        let plen = length(pd);
+        let p_ray = if plen > 4.0 && active_idx >= 0 {
+            let pdir = pd / plen;
+            let proj = dot(d, pdir);
+            let perp = abs(d.x * pdir.y - d.y * pdir.x);
+            proj >= 2.0 && proj <= inner_r - 3.0 && perp <= (if is_nes || is_dmg { 2.0 } else { 1.3 })
+        } else {
+            false
+        };
+        if p_ray { return vec4(acc_col.rgb, 1.0); }
+        let c_dot = dist <= (if is_nes || is_dmg { 3.5 } else { 2.8 });
+        if c_dot { return vec4(if active_idx >= 0 { acc_col.rgb } else { th.muted }, 1.0); }
+        return vec4(th.header, 0.96);
+    }
+
+    // 3. Outer Annular Ring (inner_r .. outer_r)
+    if dist <= outer_r + 1.5 {
+        let on_out_blk = is_nes && dist >= outer_r - 0.5 && dist <= outer_r + 1.5;
+        let on_out_bd = if is_nes {
+            dist >= outer_r - 2.4 && dist < outer_r - 0.5
+        } else {
+            dist >= outer_r - 1.2 && dist <= outer_r + 0.6
+        };
+        if on_out_blk { return vec4(0.015, 0.015, 0.035, 1.0); }
+        if on_out_bd {
+            let rim = if active_idx == sec { acc_col.rgb } else { bd_col.rgb };
+            return vec4(rim, 1.0);
+        }
+        if dist > outer_r { return sh; }
+
+        let is_act = active_idx == sec;
+        let on_spoke = spoke_dist <= (if is_nes || is_dmg { 1.25 } else { 0.85 });
+        if on_spoke {
+            return vec4(if is_nes { vec3(0.02, 0.02, 0.04) } else { bd_col.rgb }, 0.92);
+        }
+        if is_act {
+            let chk = ui_bayer2_bit(int(floor(q.x)), int(floor(q.y)));
+            if is_dmg {
+                let col = if chk == 0 { th.border } else { th.accent };
+                return vec4(col, 0.96);
+            }
+            if is_nes {
+                let col = if chk == 0 { acc_col.rgb } else { mix(bg_col.rgb, acc_col.rgb, 0.55) };
+                return vec4(col, 0.96);
+            }
+            let radial_t = saturate((dist - inner_r) / max(outer_r - inner_r, 1.0));
+            return vec4(mix(acc_col.rgb * 0.55, acc_col.rgb, radial_t * 0.7 + 0.25), 0.42);
+        }
+        let scan = if is_nes && (int(floor(q.y)) & 1) == 1 { -0.025 } else { 0.0 };
+        return vec4(clamp(bg_col.rgb + vec3(scan, scan, scan), vec3(0.0, 0.0, 0.0), vec3(1.0, 1.0, 1.0)), bg_col.a);
+    }
+
+    return sh;
+}
+
 /// Crisp pixel-art box with 1px notched outer corners, 1px hard border, and subtle 1px top/bottom pixel bevel!
 fn ui_draw_pixel_box(r: Rect, bg: Vec4, bd: Vec4, bevel: Float, q: Vec2) -> Vec4 {
     let x0 = floor(r.lo.x);

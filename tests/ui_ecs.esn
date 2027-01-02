@@ -194,6 +194,13 @@ kernel test.probe@1 {
         let dt_pick_t = ui_dt_pick_drop(dt_solved, dt_full, vec2(570.0, 90.0), 26.0);
         let dt_pick_c = ui_dt_pick_drop(dt_solved, dt_full, vec2(570.0, 260.0), 26.0);
 
+        // Verify Dropdown geometry + picking AND Radial 8-Way Pie Menu picking (N=0, E=2, center=-1)!
+        let dd_r = ui_dropdown_menu_rect(Rect { lo: vec2(10.0, 10.0), hi: vec2(110.0, 34.0) }, 4, 22.0, vec2(320.0, 180.0));
+        let dd_hit = ui_dropdown_pick(dd_r, 4, 22.0, vec2(50.0, dd_r.lo.y + 5.0 + 24.0 + 10.0));
+        let pie_n = ui_pie_pick(vec2(160.0, 90.0), vec2(160.0, 40.0), 8, 22.0);
+        let pie_e = ui_pie_pick(vec2(160.0, 90.0), vec2(210.0, 90.0), 8, 22.0);
+        let pie_c = ui_pie_pick(vec2(160.0, 90.0), vec2(165.0, 92.0), 8, 22.0);
+
         let i = element();
         return match i {
             0 => wid,
@@ -222,7 +229,11 @@ kernel test.probe@1 {
             20 => int(round(at(dt_after, 3).rect.z - at(dt_after, 3).rect.x)),
             21 => at(dt_after, 4).kind,
             22 => if at(cur_hash, ivec2(0, 0)) != 0 { 1 } else { 0 },
-            _ => if at(cur_hash, ivec2(0, 0)) == at(prev_hash, ivec2(0, 0)) { 1 } else { 0 }
+            23 => if at(cur_hash, ivec2(0, 0)) == at(prev_hash, ivec2(0, 0)) { 1 } else { 0 },
+            24 => dd_hit,
+            25 => pie_n,
+            26 => pie_e,
+            _ => pie_c
         };
     }
 }
@@ -262,6 +273,6 @@ node dt_raw: test.dt_init@1 { domain = 11; }
 node dt_solved: ui_ecs.dock_solve@1 { times = 6; carry prev <- result; prev <- dt_raw.result; domain = 11; }
 node dt_mut: test.dt_split@1 { tree <- dt_solved.result; domain = 11; }
 node dt_after: ui_ecs.dock_solve@1 { times = 6; carry prev <- result; prev <- dt_mut.result; domain = 11; }
-node probe: test.probe@1 { widgets <- widgets.result; cards <- cards.result; prims <- prims.result; bins <- bins.result; prev_hash <~ tile_hash.result from hash_init.result; cur_hash <- tile_hash.result; dt_solved <- dt_solved.result; dt_after <- dt_after.result; domain = 24; }
+node probe: test.probe@1 { widgets <- widgets.result; cards <- cards.result; prims <- prims.result; bins <- bins.result; prev_hash <~ tile_hash.result from hash_init.result; cur_hash <- tile_hash.result; dt_solved <- dt_solved.result; dt_after <- dt_after.result; domain = 28; }
 node view: ui_ecs.composite@1 { prims <- prims.result; bins <- bins.result; font <- font_z.result; words <- words; domain = window(); }
 output result <- view.result;

@@ -188,3 +188,63 @@ fn ui_popup_rect(anchor: Vec2, sz: Vec2, win: Vec2, margin: Float) -> Rect {
     let y0 = clamp(anchor.y, margin, max(margin, win.y - sz.y - margin));
     return Rect { lo: vec2(x0, y0), hi: vec2(x0 + sz.x, y0 + sz.y) };
 }
+
+/// Computes a screen-clamped Dropdown menu rect below `trigger` (automatically flips above if near bottom edge!).
+fn ui_dropdown_menu_rect(trigger: Rect, item_count: Int, item_h: Float, win: Vec2) -> Rect {
+    let w = max(trigger.hi.x - trigger.lo.x, 108.0);
+    let h = 10.0 + float(max(item_count, 1)) * (item_h + 2.0);
+    let x = clamp(trigger.lo.x, 6.0, max(6.0, win.x - w - 6.0));
+    let below_y = trigger.hi.y + 3.0;
+    let y = if below_y + h <= win.y - 6.0 { below_y } else { max(6.0, trigger.lo.y - h - 3.0) };
+    return Rect { lo: vec2(x, y), hi: vec2(x + w, y + h) };
+}
+
+/// Returns the `idx`-th item row rect inside a `ui_dropdown_menu_rect` container.
+fn ui_dropdown_item_rect(menu: Rect, idx: Int, item_h: Float) -> Rect {
+    let y0 = menu.lo.y + 5.0 + float(idx) * (item_h + 2.0);
+    return Rect { lo: vec2(menu.lo.x + 5.0, y0), hi: vec2(menu.hi.x - 5.0, y0 + item_h) };
+}
+
+/// Picks which Dropdown item (`0..item_count-1`) contains `q`, or `-1` if outside.
+fn ui_dropdown_pick(menu: Rect, item_count: Int, item_h: Float, q: Vec2) -> Int {
+    if !contains(menu, q) || item_count <= 0 { return -1; }
+    let rel_y = q.y - (menu.lo.y + 5.0);
+    if rel_y < 0.0 { return -1; }
+    let idx = int(floor(rel_y / (item_h + 2.0)));
+    if idx < 0 || idx >= item_count { return -1; }
+    return if contains(ui_dropdown_item_rect(menu, idx, item_h), q) { idx } else { -1 };
+}
+
+/// Clamps a Radial Pie Menu center so its outer pills stay cleanly inside `win`.
+fn ui_pie_center_clamp(anchor: Vec2, outer_margin: Vec2, win: Vec2) -> Vec2 {
+    return vec2(
+        clamp(anchor.x, outer_margin.x, max(outer_margin.x, win.x - outer_margin.x)),
+        clamp(anchor.y, outer_margin.y, max(outer_margin.y, win.y - outer_margin.y))
+    );
+}
+
+/// Analytical 360-degree Radial Pie Menu sector picker (`0 = North/Up`, clockwise `0..count-1`; `-1` inside cancel hub `inner_r`).
+fn ui_pie_pick(center: Vec2, q: Vec2, count: Int, inner_r: Float) -> Int {
+    let d = q - center;
+    if length(d) < inner_r || count <= 0 { return -1; }
+    let c_f = float(count);
+    let ang = atan2(d.y, d.x) + 1.5707963;
+    let norm = fract(ang / 6.2831853 + 0.5 / c_f);
+    return clamp(int(floor(norm * c_f)), 0, count - 1);
+}
+
+/// Returns the screen center of the `idx`-th radial Pie Menu pill (`0 = North/Up`, clockwise).
+fn ui_pie_slot_pos(center: Vec2, idx: Int, count: Int, radius: Float) -> Vec2 {
+    let ang = -1.5707963 + float(idx) * (6.2831853 / float(max(count, 1)));
+    return center + vec2(cos(ang), sin(ang)) * radius;
+}
+
+/// Returns the screen-clamped label pill rect for the `idx`-th radial Pie Menu slot.
+fn ui_pie_slot_rect(center: Vec2, idx: Int, count: Int, radius: Float, pill_sz: Vec2, win: Vec2) -> Rect {
+    let c = ui_pie_slot_pos(center, idx, count, radius);
+    let lo = vec2(
+        clamp(floor(c.x - pill_sz.x * 0.5), 4.0, max(4.0, win.x - pill_sz.x - 4.0)),
+        clamp(floor(c.y - pill_sz.y * 0.5), 4.0, max(4.0, win.y - pill_sz.y - 4.0))
+    );
+    return Rect { lo: lo, hi: lo + pill_sz };
+}

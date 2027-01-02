@@ -45,6 +45,7 @@ type UiPrimBody = enum {
     Checkbox { r: Vec4; bg: Vec4; accent: Vec4; bd: Vec4; p: Vec4; state: Int; },
     Progress { r: Vec4; track: Vec4; fill_lo: Vec4; fill_hi: Vec4; bd: Vec4; p: Vec4; },
     Knob { center: Vec4; track: Vec4; accent: Vec4; knob: Vec4; p: Vec4; },
+    PieRing { center_r: Vec4; bg: Vec4; bd: Vec4; accent: Vec4; ptr_v: Vec4; p: Vec4; count: Int; active: Int; },
     Custom { v0: Vec4; v1: Vec4; v2: Vec4; v3: Vec4; v4: Vec4; p: Vec4; iv0: IVec4; iv1: IVec4; a0: Int; a1: Int; }
 };
 
@@ -452,6 +453,51 @@ fn up_button_packed(r: Rect, clip: Vec4, radius: Float, xpad: Float, bg: Vec4, b
     };
 }
 
+/// Dropdown trigger button using a fixed-stride `words` label slot (`open`: renders `▲` when open, `▼` when closed!).
+fn up_dropdown_btn(r: Rect, clip: Vec4, radius: Float, xpad: Float, bg: Vec4, bd: Vec4, deco: Vec4, ink: Vec4, label_slot: Int, open: Bool) -> UiPrim {
+    return UiPrim {
+        rect: vec4(r.lo.x - 1.5, r.lo.y - 1.5, r.hi.x + 1.5, r.hi.y + 1.5),
+        clip: clip,
+        body: UiPrimBody.Button {
+            r: vec4(r.lo.x, r.lo.y, r.hi.x, r.hi.y),
+            bg: bg, bd: bd, deco: deco, ink: ink,
+            p: vec4(radius, xpad, if open { 2.0 } else { 1.0 }, 0.0),
+            t0: ivec4(0, 0, 0, 0), t1: ivec4(0, 0, 0, 0),
+            slot: label_slot, len: 0
+        }
+    };
+}
+
+/// Dropdown trigger button using inline packed ASCII `(t0, t1)` (`open`: renders `▲` when open, `▼` when closed!).
+fn up_dropdown_btn_packed(r: Rect, clip: Vec4, radius: Float, xpad: Float, bg: Vec4, bd: Vec4, deco: Vec4, ink: Vec4, t0: IVec4, t1: IVec4, len: Int, open: Bool) -> UiPrim {
+    return UiPrim {
+        rect: vec4(r.lo.x - 1.5, r.lo.y - 1.5, r.hi.x + 1.5, r.hi.y + 1.5),
+        clip: clip,
+        body: UiPrimBody.Button {
+            r: vec4(r.lo.x, r.lo.y, r.hi.x, r.hi.y),
+            bg: bg, bd: bd, deco: deco, ink: ink,
+            p: vec4(radius, xpad, if open { 2.0 } else { 1.0 }, 0.0),
+            t0: t0, t1: t1, slot: -1, len: len
+        }
+    };
+}
+
+/// Cross-Era Radial Pie Menu annular centerpiece primitive (`count`: number of sectors, `active`: hovered sector or -1).
+fn up_pie_ring(center: Vec2, inner_r: Float, outer_r: Float, count: Int, active: Int, ptr_q: Vec2, clip: Vec4, bg: Vec4, bd: Vec4, accent: Vec4) -> UiPrim {
+    let pad = outer_r + 6.0;
+    return UiPrim {
+        rect: vec4(center.x - pad, center.y - pad, center.x + pad, center.y + pad),
+        clip: clip,
+        body: UiPrimBody.PieRing {
+            center_r: vec4(center.x, center.y, inner_r, outer_r),
+            bg: bg, bd: bd, accent: accent,
+            ptr_v: vec4(ptr_q.x, ptr_q.y, 0.0, 0.0),
+            p: vec4(0.0, 0.0, 0.0, 0.0),
+            count: count, active: active
+        }
+    };
+}
+
 /// Pill toggle switch primitive.
 fn up_toggle(r: Rect, clip: Vec4, on: Bool, bg_off: Vec4, accent: Vec4, thumb: Vec4) -> UiPrim {
     return UiPrim {
@@ -628,6 +674,7 @@ fn ui_prim_hash(prim: UiPrim) -> Int {
         UiPrimBody.Checkbox { r, bg, accent, bd, p, state } => ui_h_i(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_i(h0, 21), r), bg), accent), bd), p), state),
         UiPrimBody.Progress { r, track, fill_lo, fill_hi, bd, p } => ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_i(h0, 22), r), track), fill_lo), fill_hi), bd), p),
         UiPrimBody.Knob { center, track, accent, knob, p } => ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_i(h0, 23), center), track), accent), knob), p),
+        UiPrimBody.PieRing { center_r, bg, bd, accent, ptr_v, p, count, active } => ui_h_i(ui_h_i(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_i(h0, 25), center_r), bg), bd), accent), ptr_v), p), count), active),
         UiPrimBody.Custom { v0, v1, v2, v3, v4, p, iv0, iv1, a0, a1 } => ui_h_i(ui_h_i(ui_h_iv4(ui_h_iv4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_i(h0, 24), v0), v1), v2), v3), v4), p), iv0), iv1), a0), a1)
     };
 }
