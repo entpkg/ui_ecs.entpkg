@@ -32,6 +32,8 @@ expect probe.result[24] = 1
 expect probe.result[25] = 0
 expect probe.result[26] = 2
 expect probe.result[27] = -1
+expect probe.result[28] = 1
+expect probe.result[29] = 0
 
 # Frame 1: pointer inside overlapping region -> higher-Z widget wins (wid=1, action=202)
 # Also verifies 32x32 dirty-tile hash stability on unchanged tile (`prev_hash == cur_hash -> 1`)!

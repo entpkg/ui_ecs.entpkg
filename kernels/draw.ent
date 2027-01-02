@@ -482,6 +482,34 @@ fn up_dropdown_btn_packed(r: Rect, clip: Vec4, radius: Float, xpad: Float, bg: V
     };
 }
 
+/// Live Search / TextInput Box with leading pixel magnifying-glass icon (`17`) + optional blinking pixel caret (`show_caret`)!
+fn up_search_input(r: Rect, clip: Vec4, bg: Vec4, bd: Vec4, icon_col: Vec4, ink: Vec4, t0: IVec4, len: Int, show_caret: Bool) -> UiPrim {
+    return UiPrim {
+        rect: vec4(r.lo.x - 1.5, r.lo.y - 1.5, r.hi.x + 1.5, r.hi.y + 1.5),
+        clip: clip,
+        body: UiPrimBody.Button {
+            r: vec4(r.lo.x, r.lo.y, r.hi.x, r.hi.y),
+            bg: bg, bd: bd, deco: icon_col, ink: ink,
+            p: vec4(4.0, 22.0, 3.0, if show_caret { 1.0 } else { 0.0 }),
+            t0: t0, t1: ivec4(0, 0, 0, 0), slot: -1, len: len
+        }
+    };
+}
+
+/// Compact Icon + Label Button (renders leading SDF pixel micro-icon `icon_id` beside text from `slot` or packed `t0`).
+fn up_icon_label_btn(r: Rect, clip: Vec4, bg: Vec4, bd: Vec4, icon_col: Vec4, ink: Vec4, icon_id: Int, slot: Int, t0: IVec4, len: Int) -> UiPrim {
+    return UiPrim {
+        rect: vec4(r.lo.x - 1.5, r.lo.y - 1.5, r.hi.x + 1.5, r.hi.y + 1.5),
+        clip: clip,
+        body: UiPrimBody.Button {
+            r: vec4(r.lo.x, r.lo.y, r.hi.x, r.hi.y),
+            bg: bg, bd: bd, deco: icon_col, ink: ink,
+            p: vec4(4.0, 21.0, 4.0, float(icon_id)),
+            t0: t0, t1: ivec4(0, 0, 0, 0), slot: slot, len: len
+        }
+    };
+}
+
 /// Cross-Era Radial Pie Menu annular centerpiece primitive (`count`: number of sectors, `active`: hovered sector or -1).
 fn up_pie_ring(center: Vec2, inner_r: Float, outer_r: Float, count: Int, active: Int, ptr_q: Vec2, clip: Vec4, bg: Vec4, bd: Vec4, accent: Vec4) -> UiPrim {
     let pad = outer_r + 6.0;

@@ -12,7 +12,7 @@ fn ui_seg_d(p: Vec2, a: Vec2, b: Vec2) -> Float {
 ///  0=Pen       1=Eraser    2=Line      3=Rect      4=Circle    5=Bucket    6=Picker    7=SymX
 ///  8=Play      9=Pause    10=Stop     11=Maximize 12=Restore  13=Close/X  14=Plus     15=Minus
 /// 16=Check    17=Search   18=Menu     19=Eye      20=Lock     21=Trash    22=Copy     23=Undo
-/// 24=Redo     25=Grid     26=Gear     27=Layers
+/// 24=Redo     25=Grid     26=Gear     27=Layers   28=Unlink   29=Reset    30=Pie      31=SymY
 fn ui_icon_alpha(id: Int, p: Vec2) -> Float {
     if id == 0 {
         let u = (p.x + p.y) * 0.707;
@@ -158,10 +158,38 @@ fn ui_icon_alpha(id: Int, p: Vec2) -> Float {
         let teeth = 0.48 + 0.10 * cos(ang * 6.0);
         return cover(max(r - teeth, -(r - 0.22)) * 7.5);
     }
-    // 27: Stacked diamond layers
-    let d0 = abs(p.x) * 0.8 + abs(p.y + 0.24) * 1.5 - 0.44;
-    let d1 = abs(abs(p.x) * 0.8 + abs(p.y - 0.14) * 1.5 - 0.44) - 0.08;
-    return cover(min(d0, d1) * 7.5);
+    if id == 27 {
+        let d0 = abs(p.x) * 0.8 + abs(p.y + 0.24) * 1.5 - 0.44;
+        let d1 = abs(abs(p.x) * 0.8 + abs(p.y - 0.14) * 1.5 - 0.44) - 0.08;
+        return cover(min(d0, d1) * 7.5);
+    }
+    if id == 28 {
+        // 28: Unlink (two separated chain arcs + diagonal cut slash)
+        let l1 = abs(length(p - vec2(-0.30, 0.22)) - 0.24) - 0.09;
+        let l2 = abs(length(p - vec2(0.30, -0.22)) - 0.24) - 0.09;
+        let cut = ui_seg_d(p, vec2(-0.48, -0.48), vec2(0.48, 0.48)) - 0.09;
+        return cover(min(min(l1, l2), cut) * 7.5);
+    }
+    if id == 29 {
+        // 29: Reset / Refresh (3/4 circular arrow with bottom-right gap + crisp arrowhead)
+        let in_gap = p.x > 0.06 && p.y > 0.06;
+        let ring_d = if in_gap { 1.0 } else { abs(length(p) - 0.42) - 0.10 };
+        let head = min(ui_seg_d(p, vec2(0.42, 0.06), vec2(0.20, -0.18)), ui_seg_d(p, vec2(0.42, 0.06), vec2(0.62, -0.18))) - 0.09;
+        return cover(min(ring_d, head) * 7.5);
+    }
+    if id == 30 {
+        // 30: Radial Pie / Compass wheel (outer ring + center dot + 4 cardinal spokes)
+        let outer = abs(length(p) - 0.50) - 0.09;
+        let hub = length(p) - 0.16;
+        let sp_h = max(abs(p.y) - 0.06, max(abs(p.x) - 0.50, 0.20 - abs(p.x)));
+        let sp_v = max(abs(p.x) - 0.06, max(abs(p.y) - 0.50, 0.20 - abs(p.y)));
+        return cover(min(min(outer, hub), min(sp_h, sp_v)) * 7.5);
+    }
+    // 31: Horizontal Mirror Axis (Sym Y)
+    let axis = max(abs(p.y) - 0.07, abs(p.x) - 0.62);
+    let tw = length(p - vec2(0.0, -0.42)) - 0.20;
+    let bw = length(p - vec2(0.0, 0.42)) - 0.20;
+    return cover(min(axis, min(tw, bw)) * 7.5);
 }
 
 // ---------------------------------------------------------------- pure HSV <-> RGB & ColorWheel math

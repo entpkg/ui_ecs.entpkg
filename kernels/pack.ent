@@ -158,3 +158,95 @@ fn ui_text_ink(font: Atlas, words: Codes, stride: Int, slot: Int, t0: IVec4, t1:
     }
     return ui_packed_ink(font, t0, t1, len, px, origin);
 }
+
+// ---------------------------------------------------------------- Live 16-Char TextInput Buffer & Substring Search
+
+/// Uppercases ASCII lowercase letters `'a'..'z'` -> `'A'..'Z'`.
+fn up_ascii_upper(ch: Int) -> Int {
+    return if ch >= 97 && ch <= 122 { ch - 32 } else { ch };
+}
+
+/// Pure immutable update of ASCII slot `idx` (`0..15`) inside packed `IVec4` (`t0`).
+fn up_set_char(t0: IVec4, idx: Int, ch: Int) -> IVec4 {
+    if idx < 0 || idx >= 16 { return t0; }
+    let g = idx / 4;
+    let lane = idx % 4;
+    let old = up_unpack_char(t0, ivec4(0, 0, 0, 0), idx);
+    let val = clamp(ch, 0, 127);
+    let mult = match lane { 0 => 1, 1 => 256, 2 => 65536, _ => 16777216 };
+    let delta = (val - old) * mult;
+    return ivec4(
+        if g == 0 { t0.x + delta } else { t0.x },
+        if g == 1 { t0.y + delta } else { t0.y },
+        if g == 2 { t0.z + delta } else { t0.z },
+        if g == 3 { t0.w + delta } else { t0.w }
+    );
+}
+
+/// Appends one printable ASCII character (auto-uppercased for crisp 6x8 bitmap search) to a 16-char buffer.
+fn up_buf_push(t0: IVec4, len: Int, ch: Int) -> IVec4 {
+    if len < 0 || len >= 16 || ch < 32 || ch > 126 { return t0; }
+    return up_set_char(t0, len, up_ascii_upper(ch));
+}
+
+/// Removes the last character from a 16-char buffer.
+fn up_buf_pop(t0: IVec4, len: Int) -> IVec4 {
+    if len <= 0 { return t0; }
+    return up_set_char(t0, len - 1, 0);
+}
+
+/// Case-insensitive substring match of query `(q_t0, q_len)` inside packed haystack `(h_t0, h_len)`.
+fn up_match_sub(h_t0: IVec4, h_len: Int, q_t0: IVec4, q_len: Int) -> Bool {
+    if q_len <= 0 { return true; }
+    if q_len > h_len { return false; }
+    let z = ivec4(0, 0, 0, 0);
+    let max_start = h_len - q_len;
+    let hit = loop 16 with found = 0 {
+        let s = index();
+        if found > 0 || s > max_start {
+            found
+        } else {
+            let ok = loop 16 with m = 1 {
+                let k = index();
+                if m == 0 || k >= q_len {
+                    m
+                } else {
+                    let hc = up_ascii_upper(up_unpack_char(h_t0, z, s + k));
+                    let qc = up_ascii_upper(up_unpack_char(q_t0, z, k));
+                    if hc == qc { 1 } else { 0 }
+                }
+            };
+            if ok > 0 { 1 } else { 0 }
+        }
+    };
+    return hit > 0;
+}
+
+/// Case-insensitive substring match of query `(q_t0, q_len)` inside fixed-stride `words` table slot.
+fn up_match_codes(words: Codes, stride: Int, slot: Int, q_t0: IVec4, q_len: Int) -> Bool {
+    if q_len <= 0 { return true; }
+    let st = max(stride, 1);
+    if q_len > st { return false; }
+    let z = ivec4(0, 0, 0, 0);
+    let base = slot * st;
+    let max_start = st - q_len;
+    let hit = loop 16 with found = 0 {
+        let s = index();
+        if found > 0 || s > max_start {
+            found
+        } else {
+            let ok = loop 16 with m = 1 {
+                let k = index();
+                if m == 0 || k >= q_len {
+                    m
+                } else {
+                    let hc = up_ascii_upper(at(words, base + s + k));
+                    let qc = up_ascii_upper(up_unpack_char(q_t0, z, k));
+                    if hc == qc { 1 } else { 0 }
+                }
+            };
+            if ok > 0 { 1 } else { 0 }
+        }
+    };
+    return hit > 0;
+}

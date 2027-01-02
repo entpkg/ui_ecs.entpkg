@@ -245,12 +245,22 @@ fn ui_eval_button(
     let r = ui_v2r(rv);
     let xpad = p.y;
     let px_mode = th.pixel_ui > 0.5;
+    let is_search = p.z >= 2.5 && p.z < 3.5;
+    let is_ico_lbl = p.z >= 3.5;
     let base = if px_mode {
         let is_nes = th.pixel_ui >= 1.5 && th.pixel_ui < 2.5;
         let is_dmg = th.pixel_ui >= 2.5;
         let is_lit = length(bd.rgb - th.border) > 0.12;
-        let b = ui_draw_era_box(r, bg, bd, 0.055, th, if is_lit { 0.45 } else { 0.0 }, q);
-        let acc_l = if deco.a > 0.01 {
+        let b = ui_draw_era_box(r, bg, bd, if is_search { -0.02 } else { 0.055 }, th, if is_lit && !is_search { 0.45 } else { 0.0 }, q);
+        let acc_l = if is_search || is_ico_lbl {
+            let ic_id = if is_search { 17 } else { int(round(p.w)) };
+            let pq = floor(q) + 0.5;
+            let ic = vec2(floor(r.lo.x) + 11.5, floor(rect_middle(r).y) + 0.5);
+            let ip = (pq - ic) / 5.5;
+            let raw = if abs(ip.x) <= 1.0 && abs(ip.y) <= 1.0 { ui_icon_alpha(ic_id, ip) } else { 0.0 };
+            let ic_c = if is_dmg { ink.rgb } else { deco.rgb };
+            if raw >= 0.46 { vec4(ic_c, 1.0) } else { clear() }
+        } else if deco.a > 0.01 {
             let x_st = if is_nes { floor(r.lo.x) + 4.0 } else { floor(r.lo.x) + 3.0 };
             let sr = Rect { lo: vec2(x_st, floor(r.lo.y) + 4.0), hi: vec2(x_st + 3.0, floor(r.hi.y) - 4.0) };
             let sc_col = if is_dmg { th.border } else { deco.rgb };
@@ -266,7 +276,13 @@ fn ui_eval_button(
     } else {
         let rad = p.x;
         let box_c = fill(r, rad, bg, q);
-        let acc_l = if deco.a > 0.01 {
+        let acc_l = if is_search || is_ico_lbl {
+            let ic_id = if is_search { 17 } else { int(round(p.w)) };
+            let ic = vec2(r.lo.x + 11.5, rect_middle(r).y);
+            let ip = (q - ic) / 5.5;
+            let raw = if abs(ip.x) <= 1.0 && abs(ip.y) <= 1.0 { ui_icon_alpha(ic_id, ip) } else { 0.0 };
+            vec4(deco.rgb, deco.a * raw)
+        } else if deco.a > 0.01 {
             let sr = Rect { lo: r.lo + vec2(3.0, 4.0), hi: vec2(r.lo.x + 5.6, r.hi.y - 4.0) };
             fill(sr, 1.2, deco, q)
         } else if deco.a < -0.5 {
@@ -278,8 +294,8 @@ fn ui_eval_button(
     };
     let tx = ivec2(int(floor(r.lo.x + xpad)), int(floor(rect_middle(r).y - 4.0)));
     let tl = ui_eval_text_era(font, words, stride, slot, t0, t1, len, pi, tx, ink, th.pixel_ui);
-    // Optional crisp pixel-art Dropdown chevron (`p.z == 1.0` -> ▼ closed, `p.z == 2.0` -> ▲ open!)
-    let ch_l = if p.z > 0.5 {
+    // Optional crisp pixel-art Dropdown chevron (`p.z == 1.0` ▼ / `2.0` ▲) OR TextInput Caret (`p.z == 3.0 && p.w > 0.5`)!
+    let ch_l = if p.z > 0.5 && p.z < 2.5 {
         let cx = floor(r.hi.x - 10.0);
         let cy = floor(rect_middle(r).y);
         let px = floor(q.x) - cx;
@@ -290,6 +306,10 @@ fn ui_eval_button(
             (py == -1.0 && abs(px) <= 2.0) || (py == 0.0 && abs(px) <= 1.0) || (py == 1.0 && px == 0.0)
         };
         if hit { ink } else { clear() }
+    } else if is_search && p.w > 0.5 {
+        let cx = floor(r.lo.x + xpad + float(max(len, 0)) * 6.0 + 1.0);
+        let cr = Rect { lo: vec2(cx, floor(rect_middle(r).y) - 5.0), hi: vec2(cx + 2.0, floor(rect_middle(r).y) + 5.0) };
+        if contains(cr, q) { vec4(if th.pixel_ui >= 2.5 { th.ink } else { th.accent }, 1.0) } else { clear() }
     } else {
         clear()
     };
