@@ -237,13 +237,33 @@ fn ui_eval_prim_std(
             ui_eval_text_shadow(font, words, word_stride, slot, t0, t1, len, pi, org, col, px_mode)
         },
         UiPrimBody.Sash { span, p, state, flags } =>
-            ui_draw_feathered_sash(
-                ui_v2r(span), p.x, (flags & 1) != 0, (flags & 2) != 0,
-                theme.border, theme.surface, theme.accent, theme.accent2, theme.ink,
-                p.y, (state & 1) != 0, (state & 2) != 0, p.z, q
-            ),
+            if px_mode {
+                ui_draw_pixel_sash(
+                    ui_v2r(span), p.x, (flags & 1) != 0,
+                    theme.border, theme.accent, theme.accent2, theme.ink,
+                    (state & 1) != 0, (state & 2) != 0, q
+                )
+            } else {
+                ui_draw_feathered_sash(
+                    ui_v2r(span), p.x, (flags & 1) != 0, (flags & 2) != 0,
+                    theme.border, theme.surface, theme.accent, theme.accent2, theme.ink,
+                    p.y, (state & 1) != 0, (state & 2) != 0, p.z, q
+                )
+            },
         UiPrimBody.Scrollbar { track, p, state, horiz } =>
-            if horiz != 0 {
+            if px_mode {
+                if horiz != 0 {
+                    ui_draw_pixel_scrollbar_h_right(
+                        ui_v2r(track), p.x, p.y, p.z, (state & 1) != 0, (state & 2) != 0,
+                        theme.bg, theme.border, theme.accent, theme.accent2, p.w, q
+                    )
+                } else {
+                    ui_draw_pixel_scrollbar_v(
+                        ui_v2r(track), p.x, p.y, p.z, (state & 1) != 0, (state & 2) != 0,
+                        theme.bg, theme.border, theme.accent, theme.accent2, p.w, q
+                    )
+                }
+            } else if horiz != 0 {
                 ui_draw_scrollbar_h_right(
                     ui_v2r(track), p.x, p.y, p.z, true, (state & 1) != 0, (state & 2) != 0,
                     theme.border, theme.accent, theme.accent2, theme.ink, p.w, q
@@ -261,17 +281,33 @@ fn ui_eval_prim_std(
                 over(fill(ui_v2r(prim.rect), 3.5, rgba, q), outline(ui_v2r(prim.rect), 3.5, max(p.x, 1.0), bd, q))
             },
         UiPrimBody.ColorWheel { hsv_s, flags } =>
-            ui_draw_color_wheel(ui_v2r(prim.rect), hsv_s.xyz, (flags & 2) != 0, q),
+            if px_mode {
+                ui_draw_pixel_color_wheel(ui_v2r(prim.rect), hsv_s.xyz, (flags & 2) != 0, theme.border, q)
+            } else {
+                ui_draw_color_wheel(ui_v2r(prim.rect), hsv_s.xyz, (flags & 2) != 0, q)
+            },
         UiPrimBody.ColorSliders { rgba, flags } =>
             ui_draw_color_sliders(ui_v2r(prim.rect), rgba, (flags & 1) != 0, q),
         UiPrimBody.Button { r, bg, bd, deco, ink, p, t0, t1, slot, len } =>
             ui_eval_button(r, bg, bd, deco, ink, p, t0, t1, slot, len, px_mode, q, pi, font, words, word_stride),
         UiPrimBody.Toggle { r, bg, accent, thumb, on } =>
-            ui_draw_toggle(ui_v2r(r), on != 0, bg, accent, thumb, q),
+            if px_mode {
+                ui_draw_pixel_toggle(ui_v2r(r), on != 0, bg, accent, thumb, theme.border, q)
+            } else {
+                ui_draw_toggle(ui_v2r(r), on != 0, bg, accent, thumb, q)
+            },
         UiPrimBody.Checkbox { r, bg, accent, bd, state } =>
-            ui_draw_checkbox(ui_v2r(r), state, bg, accent, bd, q),
+            if px_mode {
+                ui_draw_pixel_checkbox(ui_v2r(r), state, bg, accent, bd, q)
+            } else {
+                ui_draw_checkbox(ui_v2r(r), state, bg, accent, bd, q)
+            },
         UiPrimBody.Progress { r, track, fill_lo, fill_hi, bd, p } =>
-            ui_draw_progress(ui_v2r(r), p.x, track, fill_lo, fill_hi, bd, q),
+            if px_mode {
+                ui_draw_pixel_progress(ui_v2r(r), p.x, track, fill_lo, fill_hi, bd, q)
+            } else {
+                ui_draw_progress(ui_v2r(r), p.x, track, fill_lo, fill_hi, bd, q)
+            },
         UiPrimBody.Knob { center, track, accent, knob, p } =>
             ui_draw_knob(center.xy, center.z, p.x, track, accent, knob, q),
         _ => clear()
@@ -304,8 +340,18 @@ kernel ui_ecs.composite@1 {
                 if idx < 0 {
                     acc
                 } else {
-                    let layer = ui_eval_prim_std(at(prims, idx), theme, font, words, word_stride, q, pi);
-                    if layer.a > 0.001 { onto(acc, layer) } else { acc }
+                    let pr = at(prims, idx).rect;
+                    if !ui_pt_in4(pr, q) {
+                        acc
+                    } else {
+                        let cl = at(prims, idx).clip;
+                        if !ui_pt_in4(cl, q) {
+                            acc
+                        } else {
+                            let layer = ui_eval_prim_std(at(prims, idx), theme, font, words, word_stride, q, pi);
+                            if layer.a > 0.001 { onto(acc, layer) } else { acc }
+                        }
+                    }
                 }
             }
         };

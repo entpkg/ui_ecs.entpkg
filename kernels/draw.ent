@@ -136,10 +136,11 @@ fn up_empty() -> UiPrim {
     return UiPrim { rect: z, clip: z, body: UiPrimBody.Empty };
 }
 
-fn up_custom(
+fn up_custom_ver(
     aabb: Vec4,
     clip: Vec4,
     tag: Int,
+    ver: Int,
     v0: Vec4,
     v1: Vec4,
     v2: Vec4,
@@ -155,10 +156,27 @@ fn up_custom(
         clip: clip,
         body: UiPrimBody.Custom {
             v0: v0, v1: v1, v2: v2, v3: v3, v4: v4, p: p,
-            iv0: iv0, iv1: ivec4(tag, 0, 0, 0),
+            iv0: iv0, iv1: ivec4(tag, ver, 0, 0),
             a0: a0, a1: a1
         }
     };
+}
+
+fn up_custom(
+    aabb: Vec4,
+    clip: Vec4,
+    tag: Int,
+    v0: Vec4,
+    v1: Vec4,
+    v2: Vec4,
+    v3: Vec4,
+    v4: Vec4,
+    p: Vec4,
+    iv0: IVec4,
+    a0: Int,
+    a1: Int
+) -> UiPrim {
+    return up_custom_ver(aabb, clip, tag, 0, v0, v1, v2, v3, v4, p, iv0, a0, a1);
 }
 
 fn up_icon_glyph(center: Vec2, k: Float, slot: Int, clip: Vec4, ink: Vec4) -> UiPrim {
@@ -199,7 +217,11 @@ fn up_tab(r: Rect, clip: Vec4, k: Float, glyph_kind: Int, active: Bool, ink: Vec
 
 fn up_sash(span: Rect, pos: Float, is_vertical: Bool, is_primary: Bool, breath: Float, hovered: Bool, dragging: Bool, k: Float, clip: Vec4) -> UiPrim {
     let active = hovered || dragging;
-    let fr = (if is_primary { if active { 42.0 } else { 26.0 } } else { if active { 19.0 } else { 12.0 } }) * k * 1.48;
+    let fr = if breath < -0.5 {
+        4.0
+    } else {
+        (if is_primary { if active { 42.0 } else { 26.0 } } else { if active { 19.0 } else { 12.0 } }) * k * 1.48
+    };
     let aabb = if is_vertical {
         vec4(pos - fr, span.lo.y, pos + fr, span.hi.y)
     } else {
@@ -558,4 +580,105 @@ kernel ui_ecs.tile_bin@1 {
             }
         };
     }
+}
+
+// ---------------------------------------------------------------- 32x32 Dirty-Tile Hash Cache (`ui_ecs.tile_hash@1`)
+
+fn ui_h_i(h: Int, x: Int) -> Int {
+    return mul_wrap(h ^ x, 16777619);
+}
+
+fn ui_h_f(h: Int, x: Float) -> Int {
+    return ui_h_i(h, int(round(clamp(x, -20000.0, 20000.0) * 1024.0)));
+}
+
+fn ui_h_v4(h: Int, v: Vec4) -> Int {
+    return ui_h_f(ui_h_f(ui_h_f(ui_h_f(h, v.x), v.y), v.z), v.w);
+}
+
+fn ui_h_iv4(h: Int, v: IVec4) -> Int {
+    return ui_h_i(ui_h_i(ui_h_i(ui_h_i(h, v.x), v.y), v.z), v.w);
+}
+
+/// Computes a compact deterministic 32-bit visual signature for a single `UiPrim`.
+/// Custom primitives participate via `iv1.y` (`ver` stamp from `up_custom_ver`) for exact external-texture invalidation!
+fn ui_prim_hash(prim: UiPrim) -> Int {
+    let h0 = ui_h_v4(ui_h_v4(216613626, prim.rect), prim.clip);
+    return match prim.body {
+        UiPrimBody.Empty => ui_h_i(h0, 1),
+        UiPrimBody.Rect { r, fill, sh_off, bd, p } => ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_i(h0, 2), r), fill), sh_off), bd), p),
+        UiPrimBody.RectFeathered { dr, fill, p, dock } => ui_h_i(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_i(h0, 3), dr), fill), p), dock),
+        UiPrimBody.Slider { track, track_col, fill_col, knob_col, ring_col, p } => ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_i(h0, 4), track), track_col), fill_col), knob_col), ring_col), p),
+        UiPrimBody.Sharp { bg_top, bg_bot, gc0, gc1, gc2, p, rail_rgb, h0: ha, h1: hb } => ui_h_i(ui_h_i(ui_h_iv4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_i(h0, 5), bg_top), bg_bot), gc0), gc1), gc2), p), rail_rgb), ha), hb),
+        UiPrimBody.Disc { col, p } => ui_h_v4(ui_h_v4(ui_h_i(h0, 6), col), p),
+        UiPrimBody.RingDisc { ring_col, disc_col, p, center } => ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_i(h0, 7), ring_col), disc_col), p), center),
+        UiPrimBody.Segment { col, p, ends } => ui_h_v4(ui_h_v4(ui_h_v4(ui_h_i(h0, 8), col), p), ends),
+        UiPrimBody.Chevron { col, p, dir } => ui_h_i(ui_h_v4(ui_h_v4(ui_h_i(h0, 9), col), p), dir),
+        UiPrimBody.IconGlyph { col, p, slot } => ui_h_i(ui_h_v4(ui_h_v4(ui_h_i(h0, 10), col), p), slot),
+        UiPrimBody.IconBtn { r, ink, bg, bd, p, strip, slot, badge } => ui_h_i(ui_h_i(ui_h_iv4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_i(h0, 11), r), ink), bg), bd), p), strip), slot), badge),
+        UiPrimBody.TabItem { r, ink, bg, accent, p, glyph, active } => ui_h_i(ui_h_i(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_i(h0, 12), r), ink), bg), accent), p), glyph), active),
+        UiPrimBody.TextInline { col, p, t0, t1, slot, len } => ui_h_i(ui_h_i(ui_h_iv4(ui_h_iv4(ui_h_v4(ui_h_v4(ui_h_i(h0, 13), col), p), t0), t1), slot), len),
+        UiPrimBody.Sash { span, p, state, flags } => ui_h_i(ui_h_i(ui_h_v4(ui_h_v4(ui_h_i(h0, 14), span), p), state), flags),
+        UiPrimBody.Scrollbar { track, p, state, horiz } => ui_h_i(ui_h_i(ui_h_v4(ui_h_v4(ui_h_i(h0, 15), track), p), state), horiz),
+        UiPrimBody.ColorSwatch { rgba, bd, p, is_rgba } => ui_h_i(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_i(h0, 16), rgba), bd), p), is_rgba),
+        UiPrimBody.ColorWheel { card, rgba, hsv_s, p, flags, zone } => ui_h_i(ui_h_i(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_i(h0, 17), card), rgba), hsv_s), p), flags), zone),
+        UiPrimBody.ColorSliders { card, rgba, hsv_s, p, flags, zone } => ui_h_i(ui_h_i(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_i(h0, 18), card), rgba), hsv_s), p), flags), zone),
+        UiPrimBody.Button { r, bg, bd, deco, ink, p, t0, t1, slot, len } => ui_h_i(ui_h_i(ui_h_iv4(ui_h_iv4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_i(h0, 19), r), bg), bd), deco), ink), p), t0), t1), slot), len),
+        UiPrimBody.Toggle { r, bg, accent, thumb, p, on } => ui_h_i(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_i(h0, 20), r), bg), accent), thumb), p), on),
+        UiPrimBody.Checkbox { r, bg, accent, bd, p, state } => ui_h_i(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_i(h0, 21), r), bg), accent), bd), p), state),
+        UiPrimBody.Progress { r, track, fill_lo, fill_hi, bd, p } => ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_i(h0, 22), r), track), fill_lo), fill_hi), bd), p),
+        UiPrimBody.Knob { center, track, accent, knob, p } => ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_i(h0, 23), center), track), accent), knob), p),
+        UiPrimBody.Custom { v0, v1, v2, v3, v4, p, iv0, iv1, a0, a1 } => ui_h_i(ui_h_i(ui_h_iv4(ui_h_iv4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_v4(ui_h_i(h0, 24), v0), v1), v2), v3), v4), p), iv0), iv1), a0), a1)
+    };
+}
+
+/// Zero initializer for previous-frame tile hashes (`0` never equals any valid `ui_ecs.tile_hash@1` output).
+kernel ui_ecs.tile_hash_init@1 {
+    requires { field.write; }
+    output result: Grid<Int>;
+    compute { return 0; }
+}
+
+/// Computes a per-32x32-tile content hash (`domain = ceil(window() / 32)`).
+/// When `cur_hash == prev_hash` (and window size matches), a tile compositor can skip 100% of prim evaluation!
+kernel ui_ecs.tile_hash@1 {
+    requires { field.read; field.write; input.read; }
+    input prims: Rows<UiPrim>;
+    input bins: Grid<UiTileBin>;
+    input salt: Rows<Int>;
+    output result: Grid<Int>;
+    compute {
+        let bin = sample(bins);
+        let win = window();
+        let sc = max(scale(), 1.0);
+        let s0 = if size(salt) > 0 { at(salt, 0) } else { 0 };
+        let h_init = ui_h_i(ui_h_i(ui_h_i(ui_h_i(ui_h_i(373592855, s0), int(win.x)), int(win.y)), int(round(sc * 100.0))), bin.n);
+        let n = min(bin.n, 24);
+        let h = loop 24 with acc = h_init {
+            let k = index();
+            if k >= n {
+                acc
+            } else {
+                let idx = ut_get(bin, k);
+                if idx < 0 { acc } else { ui_h_i(acc, ui_prim_hash(at(prims, idx))) }
+            }
+        };
+        return if h == 0 { 1 } else { h };
+    }
+}
+
+/// Returns `true` when tile covering logical point `q` has identical visual hash to the previous frame
+/// and `prev_frame` matches the current window resolution (100% safe against first-frame and resize!).
+fn ui_tile_is_clean(prev_frame: Image, prev_hash: Grid<Int>, cur_hash: Grid<Int>, q: Vec2, win_px: Vec2) -> Bool {
+    let pf_sz = size(prev_frame);
+    if abs(pf_sz.x - win_px.x) > 0.5 || abs(pf_sz.y - win_px.y) > 0.5 { return false; }
+    let psz = size(prev_hash);
+    let csz = size(cur_hash);
+    if abs(psz.x - csz.x) > 0.5 || abs(psz.y - csz.y) > 0.5 { return false; }
+    let tc = ivec2(
+        clamp(int(floor(q.x / 32.0)), 0, max(int(csz.x) - 1, 0)),
+        clamp(int(floor(q.y / 32.0)), 0, max(int(csz.y) - 1, 0))
+    );
+    let ch = at(cur_hash, tc);
+    return ch != 0 && ch == at(prev_hash, tc);
 }

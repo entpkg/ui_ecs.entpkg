@@ -151,6 +151,8 @@ kernel test.probe@1 {
     input cards: Rows<UiCard>;
     input prims: Rows<UiPrim>;
     input bins: Grid<UiTileBin>;
+    input prev_hash: Grid<Int>;
+    input cur_hash: Grid<Int>;
     input dt_solved: Rows<UiDockNode>;
     input dt_after: Rows<UiDockNode>;
     output result: Rows<Int>;
@@ -218,7 +220,9 @@ kernel test.probe@1 {
             18 => dt_pick_t.y,
             19 => dt_pick_c.y,
             20 => int(round(at(dt_after, 3).rect.z - at(dt_after, 3).rect.x)),
-            _ => at(dt_after, 4).kind
+            21 => at(dt_after, 4).kind,
+            22 => if at(cur_hash, ivec2(0, 0)) != 0 { 1 } else { 0 },
+            _ => if at(cur_hash, ivec2(0, 0)) == at(prev_hash, ivec2(0, 0)) { 1 } else { 0 }
         };
     }
 }
@@ -251,10 +255,13 @@ node widgets: test.emit_widgets@1 { domain = 8; }
 node cards: test.emit_cards@1 { domain = 8; }
 node prims: test.emit_prims@1 { domain = 32; }
 node bins: ui_ecs.tile_bin@1 { prims <- prims.result; domain = max(vec2(1, 1), ceil(window() / 32)); }
+node salt_z: Rows<Int> { domain = 1; value = 1; }
+node hash_init: ui_ecs.tile_hash_init@1 { domain = max(vec2(1, 1), ceil(window() / 32)); }
+node tile_hash: ui_ecs.tile_hash@1 { prims <- prims.result; bins <- bins.result; salt <- salt_z.result; domain = max(vec2(1, 1), ceil(window() / 32)); }
 node dt_raw: test.dt_init@1 { domain = 11; }
 node dt_solved: ui_ecs.dock_solve@1 { times = 6; carry prev <- result; prev <- dt_raw.result; domain = 11; }
 node dt_mut: test.dt_split@1 { tree <- dt_solved.result; domain = 11; }
 node dt_after: ui_ecs.dock_solve@1 { times = 6; carry prev <- result; prev <- dt_mut.result; domain = 11; }
-node probe: test.probe@1 { widgets <- widgets.result; cards <- cards.result; prims <- prims.result; bins <- bins.result; dt_solved <- dt_solved.result; dt_after <- dt_after.result; domain = 22; }
+node probe: test.probe@1 { widgets <- widgets.result; cards <- cards.result; prims <- prims.result; bins <- bins.result; prev_hash <~ tile_hash.result from hash_init.result; cur_hash <- tile_hash.result; dt_solved <- dt_solved.result; dt_after <- dt_after.result; domain = 24; }
 node view: ui_ecs.composite@1 { prims <- prims.result; bins <- bins.result; font <- font_z.result; words <- words; domain = window(); }
 output result <- view.result;
