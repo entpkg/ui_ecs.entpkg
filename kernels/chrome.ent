@@ -85,17 +85,133 @@ fn ui_theme_obsidian_amber() -> UiTheme {
     };
 }
 
+/// Skin 4 — 1986 True NES / Famicom 8-Bit RPG (`NES8`): iconic 2C02 royal dialog blue + pure white double-frame + Mario gold + pipe emerald + CRT scanlines!
+fn ui_theme_nes8() -> UiTheme {
+    return UiTheme {
+        bg: vec3(0.039, 0.063, 0.196),
+        surface: vec3(0.078, 0.133, 0.353),
+        header: vec3(0.047, 0.082, 0.245),
+        ctrl: vec3(0.118, 0.200, 0.486),
+        border: vec3(0.965, 0.965, 0.985),
+        accent: vec3(0.988, 0.659, 0.157),
+        accent2: vec3(0.240, 0.820, 0.340),
+        ink: vec3(0.988, 0.988, 1.000),
+        muted: vec3(0.620, 0.740, 0.960),
+        pixel_ui: 2.0
+    };
+}
+
+/// Skin 5 — 1989 True Game Boy DMG-01 LCD (`DMG89`): strict 4-shade olive LCD screen + dark olive ink + Bayer 2x2 dot-matrix dither!
+fn ui_theme_dmg89() -> UiTheme {
+    return UiTheme {
+        bg: vec3(0.510, 0.635, 0.075),
+        surface: vec3(0.608, 0.737, 0.059),
+        header: vec3(0.455, 0.585, 0.095),
+        ctrl: vec3(0.555, 0.685, 0.070),
+        border: vec3(0.059, 0.220, 0.059),
+        accent: vec3(0.188, 0.384, 0.188),
+        accent2: vec3(0.059, 0.220, 0.059),
+        ink: vec3(0.059, 0.220, 0.059),
+        muted: vec3(0.188, 0.384, 0.188),
+        pixel_ui: 3.0
+    };
+}
+
 /// Backward-compatible alias for `ui_theme_soul_violet()`.
 fn ui_theme_midnight_violet() -> UiTheme { return ui_theme_soul_violet(); }
 
-/// Selects one of the 4 built-in studio skins (`0=SOUL`, `1=MINIMAL`, `2=BLEN27`, `3=AMBER`).
+/// Selects one of the 6 built-in cross-era studio skins (`0=SOUL`, `1=MINIMAL`, `2=BLEN27`, `3=AMBER`, `4=NES8`, `5=DMG89`).
 fn ui_theme_by_id(id: Int) -> UiTheme {
     return match id {
         0 => ui_theme_soul_violet(),
         1 => ui_theme_minimal_black(),
         2 => ui_theme_blender27(),
-        _ => ui_theme_obsidian_amber()
+        3 => ui_theme_obsidian_amber(),
+        4 => ui_theme_nes8(),
+        _ => ui_theme_dmg89()
     };
+}
+
+/// Returns a 2x2 ordered Bayer checker bit (`0` or `1`) at screen pixel `(px, py)` for authentic 8-bit/DMG dithering!
+fn ui_bayer2_bit(px: Int, py: Int) -> Int {
+    return (px + py) & 1;
+}
+
+/// Authentic 1986 NES / Famicom 8-Bit RPG double-bordered box:
+/// outer 1px jet-black cutout + inner 1px crisp white/gold frame + 4 corner pixel rivets + optional 2x2 Bayer dither fill!
+fn ui_draw_nes_box(r: Rect, bg: Vec4, bd: Vec4, rivet: Vec3, dither_hi: Float, q: Vec2) -> Vec4 {
+    let x0 = floor(r.lo.x);
+    let y0 = floor(r.lo.y);
+    let x1 = floor(r.hi.x) - 1.0;
+    let y1 = floor(r.hi.y) - 1.0;
+    let px = floor(q.x);
+    let py = floor(q.y);
+    if px < x0 || px > x1 || py < y0 || py > y1 { return clear(); }
+    let w = x1 - x0;
+    let h = y1 - y0;
+    let on_l = px == x0;
+    let on_r = px == x1;
+    let on_t = py == y0;
+    let on_b = py == y1;
+    // Outer 1px stepped pixel corner cutout
+    if w >= 6.0 && h >= 6.0 && (on_l || on_r) && (on_t || on_b) { return clear(); }
+    let is_outer = on_l || on_r || on_t || on_b;
+    let on_c1 = w >= 6.0 && h >= 6.0 && ((px == x0 + 1.0 || px == x1 - 1.0) && (py == y0 + 1.0 || py == y1 - 1.0));
+    if is_outer || on_c1 {
+        return vec4(0.02, 0.02, 0.04, bg.a);
+    }
+    let in_l = px == x0 + 1.0;
+    let in_r = px == x1 - 1.0;
+    let in_t = py == y0 + 1.0;
+    let in_b = py == y1 - 1.0;
+    let on_rivet = w >= 12.0 && h >= 12.0 && ((px == x0 + 2.0 || px == x1 - 2.0) && (py == y0 + 2.0 || py == y1 - 2.0));
+    if on_rivet { return vec4(rivet, bg.a); }
+    if in_l || in_r || in_t || in_b { return bd; }
+    // Subtle 2px top highlight / bottom shadow Mario-block relief + optional 2x2 Bayer dither
+    let checker = float(ui_bayer2_bit(int(px), int(py)));
+    let top_hi = if py == y0 + 2.0 && h >= 10.0 { 0.08 } else if py == y1 - 2.0 && h >= 10.0 { -0.09 } else { 0.0 };
+    let scan = if (int(py) & 1) == 1 { -0.025 } else { 0.0 };
+    let d_boost = dither_hi * checker;
+    let col = clamp(bg.rgb + vec3(top_hi + scan + d_boost, top_hi + scan + d_boost, top_hi + scan + d_boost), vec3(0.0, 0.0, 0.0), vec3(1.0, 1.0, 1.0));
+    return vec4(col, bg.a);
+}
+
+/// Authentic 1989 Game Boy DMG-01 LCD box: crisp 1px dark-olive border + recessed inner bevel + subtle 2x2 LCD matrix + optional Bayer dither!
+fn ui_draw_dmg_box(r: Rect, bg: Vec4, bd: Vec4, dither: Float, q: Vec2) -> Vec4 {
+    let x0 = floor(r.lo.x);
+    let y0 = floor(r.lo.y);
+    let x1 = floor(r.hi.x) - 1.0;
+    let y1 = floor(r.hi.y) - 1.0;
+    let px = floor(q.x);
+    let py = floor(q.y);
+    if px < x0 || px > x1 || py < y0 || py > y1 { return clear(); }
+    let w = x1 - x0;
+    let h = y1 - y0;
+    let on_l = px == x0;
+    let on_r = px == x1;
+    let on_t = py == y0;
+    let on_b = py == y1;
+    if w >= 6.0 && h >= 6.0 && (on_l || on_r) && (on_t || on_b) { return clear(); }
+    let on_ni = w >= 6.0 && h >= 6.0 && ((px == x0 + 1.0 || px == x1 - 1.0) && (py == y0 + 1.0 || py == y1 - 1.0));
+    if on_l || on_r || on_t || on_b || on_ni { return bd; }
+    let chk = float(ui_bayer2_bit(int(px), int(py)));
+    // Subtle authentic DMG LCD pixel grid (every 2px slightly brighter separator)
+    let lcd_grid = if (int(px) & 1) == 0 && (int(py) & 1) == 0 { 0.025 } else { 0.0 };
+    let hi_e = if py == y0 + 1.0 || px == x0 + 1.0 { 0.045 } else if py == y1 - 1.0 || px == x1 - 1.0 { -0.06 } else { 0.0 };
+    let dith_col = if dither > 0.01 && chk > 0.5 { mix(bg.rgb, vec3(0.188, 0.384, 0.188), dither) } else { bg.rgb };
+    let col = clamp(dith_col + vec3(hi_e + lcd_grid, hi_e + lcd_grid, hi_e * 0.5), vec3(0.05, 0.18, 0.05), vec3(0.68, 0.80, 0.12));
+    return vec4(col, bg.a);
+}
+
+/// Era-aware pixel box dispatcher (`pixel_ui`: 1.0=Modern Pixel, 2.0=1986 NES8 RPG, 3.0=1989 Game Boy DMG89).
+fn ui_draw_era_box(r: Rect, bg: Vec4, bd: Vec4, bevel: Float, th: UiTheme, active_dither: Float, q: Vec2) -> Vec4 {
+    if th.pixel_ui >= 2.5 {
+        return ui_draw_dmg_box(r, bg, bd, active_dither, q);
+    }
+    if th.pixel_ui >= 1.5 {
+        return ui_draw_nes_box(r, bg, bd, th.accent, active_dither * 0.10, q);
+    }
+    return ui_draw_pixel_box(r, bg, bd, bevel, q);
 }
 
 /// Crisp pixel-art box with 1px notched outer corners, 1px hard border, and subtle 1px top/bottom pixel bevel!
